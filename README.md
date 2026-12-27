@@ -41,7 +41,7 @@ python watch.py
 
 ## How it evolved
 
-It began as a companion to [ascii-flower](https://github.com/ThribhuwanR/ascii-flower). Each version is one commit, so you can open or run any of them.
+It began as a companion to two flowers, [ascii-flower](https://github.com/ThribhuwanR/ascii-flower) and [ascii-bloom](https://github.com/ThribhuwanR/ascii-bloom). Each version is one commit, so you can open or run any of them.
 
 **1. A watch, more or less.** [code](https://github.com/ThribhuwanR/ascii-watch/tree/7ff3697)
 Five wheels, a balance, and the real time. It looked good, but it was half-baked: five wheels are not a movement.
