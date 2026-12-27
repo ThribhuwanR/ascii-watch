@@ -2,7 +2,9 @@
 
 A mechanical watch made of nothing but letters: the word "time" in 26 languages. It winds up, assembles itself, ticks, and tells your real time.
 
-![The watch being wound, assembled and taken apart](history/images/watch.gif)
+https://github.com/user-attachments/assets/6005c4e0-6441-41ee-8479-855b43a46c38
+
+Turn the sound on: it ticks, and in slow motion you can hear each part of a tick.
 
 It has 92 separate parts and about 60,000 letters. Every gear tooth is one letter.
 
