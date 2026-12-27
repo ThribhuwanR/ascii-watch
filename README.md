@@ -19,11 +19,13 @@ python watch.py
 
 | Key | What it does |
 |---|---|
-| `W A S D`, `Q E` | Fly around; hold `Shift` to go faster |
+| `W A S D`, `Q E` | Fly around; hold `Shift` to fly faster |
 | Drag / scroll | Turn / zoom |
 | `Space` | Take it apart / put it back |
 | `B` | See the back / the front |
 | `T` | Slow motion |
+| `←` `→` | Run it slower / faster, up to 400 times |
+| `↑` `↓` | Volume |
 | `C` | Wind it |
 | `X` | See through everything |
 | `H` / `R` | Back to the first view / start again |
@@ -69,9 +71,12 @@ From the side it was a tin can, about 11 mm thick. Every layer of the movement g
 <img src="history/images/side4.jpg" alt="Before: 11 mm" width="410"> <img src="history/images/side5.jpg" alt="After: 5 mm" width="410">
 
 **6. It comes alive.** [code](https://github.com/ThribhuwanR/ascii-watch/tree/f38a923)
-It now opens with five seconds of winding, and has the sounds of a real movement. The controls are on screen, because nobody could remember them. This is the current version.
+It now opens with five seconds of winding, and has the sounds of a real movement. The controls are on screen, because nobody could remember them.
 
 ![Version 6, being wound](history/images/winding6.jpg)
+
+**7. Your speed, your volume.** [code](https://github.com/ThribhuwanR/ascii-watch/tree/56eaed1)
+It was far too loud, and after slow motion it raced to catch up. The sound is now quiet by default. The watch runs from an eighteenth of real speed to 400 times faster, and afterwards sets its own hands through the crown instead of rushing. This is the current version.
 
 ## Credit
 
