@@ -4,8 +4,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-ROWS = [("W A S D", "Fly"), ("Q  E", "Down, up"), ("Shift", "Faster"), ("Drag", "Turn"), ("Scroll", "Zoom"), ("B", "Front, back"), ("H", "Home"), None,
-        ("C", "Wind it"), ("T", "Slow motion"), ("Space", "Take apart"), ("X", "See through"), ("M", "Mute"), ("R", "From the start"), None,
+ROWS = [("W A S D", "Fly"), ("Q  E", "Down, up"), ("Shift", "Fly faster"), ("Drag", "Turn"), ("Scroll", "Zoom"), ("B", "Front, back"), ("H", "Home"), None,
+        ("C", "Wind it"), ("T", "Slow motion"), ("\u2190  \u2192", "Speed"), ("\u2191  \u2193", "Volume"), ("Space", "Take apart"), ("X", "See through"), ("M", "Mute"), ("R", "From the start"), None,
         ("F", "Full screen"), ("Tab", "Hide this"), ("Esc", "Quit")]
 S, H, GAP, W, KEY = 3, 23, 11, 208, 74       # drawn three times its size
 font = lambda name, size: ImageFont.truetype(f"{sys.argv[1] if len(sys.argv) > 1 else '/usr/share/fonts/opentype/inter'}/{name}.otf", size * S)

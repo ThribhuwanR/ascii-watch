@@ -47,6 +47,7 @@ def _bank():
     B["crown"] = [_strike([(1250, .9, .011), (2300, .7, .008), (3900, .4, .004)], (.5, .002, 900, 8000), .07)]
     B["set"] = [_strike([(4100 * v, .5, .002), (2500 * v, .4, .003)], (.7, .001, 2500, 9000), .02) for v in (1, 1.08, .94)]
     B["close"] = [_strike([(420, 1.0, .040), (980, .7, .028), (1730, .5, .020), (3100, .3, .010)], (.5, .004, 500, 7000), .22, 1.0, .16)]
+    n = int(RATE * .30); t = np.arange(n) / RATE; B["whirr"] = [(_air(n, 1500, 5200) * np.sin(np.pi * t / .30) ** 2 * (.65 + .35 * np.sin(TAU * f * t))).astype(np.float32) for f in (83, 90, 97)]      # the train running fast
     n = int(RATE * 1.6); t = np.arange(n) / RATE; B["swing"] = [(_air(n, 140, 520) * np.sin(np.pi * t / 1.6) ** 3).astype(np.float32)]     # the balance going by, in slow motion
     return B
 
@@ -54,8 +55,9 @@ def _bank():
 class Sound:
     """Quietly does nothing if this computer has no sound."""
     def __init__(self):
+        self.volume = .3                       # 0 to 1; the up and down arrows change it
         self.on, self.live, self.waiting, self.playing, self.lock, self.turn = True, False, [], [], threading.Lock(), 0
-        self.bank, self.level, self.origin = {}, 1.0, None
+        self.bank, self.level, self.origin = {}, 0.0, None
         self.log = collections.deque(maxlen=400)
         threading.Thread(target=self._open, daemon=True).start()
 
@@ -91,6 +93,6 @@ class Sound:
             if n > 0: s = y[max(i, 0): max(i, 0) + n]; mix[a:a + n, 0] += s * l; mix[a:a + n, 1] += s * r
             p[1] = i + frames
             if p[1] < len(y): keep.append(p)
-        self.playing = keep; want = 1.0 if self.on else 0.0
+        self.playing = keep; want = 1.35 * self.volume ** 1.7 if self.on else 0.0
         mix *= np.linspace(self.level, want, frames, dtype=np.float32)[:, None]; self.level = want
-        out[:] = np.tanh(mix * 1.15)
+        out[:] = np.tanh(mix)
