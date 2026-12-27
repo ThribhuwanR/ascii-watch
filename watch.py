@@ -1,9 +1,12 @@
 """A hand-wound mechanical watch, every part of it made of letters: the word "time" in 26 languages. It runs, and tells your time.
 
-    drag     turn it                     space   take it apart / put it back (during the build: skip to the end)
-    scroll   zoom   (right-drag: move)   W       wind it: crown, winding pinion, crown wheel, ratchet, click
-    S        slow motion, to watch       B       look at the back / the front
-             the escapement work         R       build it again        F  full screen        Esc  quit
+    Move      W A S D   fly closer, left, back, right      Q E   down, up      Shift  faster
+              drag      turn it, about whatever you are looking at             scroll  zoom      right-drag  slide
+              H         home: back to the first view       B     look at the back / the front
+    Watch     Space     take it apart / put it back (during the build: skip to the end)
+              C         wind it by the crown               T     slow motion, to watch the escapement
+              X         see through everything             R     build it again
+              F         full screen                        Esc   quit
 
 The design lives in movement.py. This file only runs it.
 """
@@ -75,7 +78,7 @@ layout(location=1) in vec4 b;       // reading direction, size
 layout(location=2) in vec4 c;       // up, tile
 layout(location=3) in vec4 d;       // width, order, material, lean
 layout(location=4) in vec4 luck;
-uniform sampler2D uPose, uShadow; uniform mat4 uView, uProj, uLamp; uniform mat3 uTurn; uniform vec3 uShift, uEye, uKey; uniform float uT, uClock, uReach, uSoft;
+uniform sampler2D uPose, uShadow; uniform mat4 uView, uProj, uLamp; uniform mat3 uTurn; uniform vec3 uShift, uEye, uKey; uniform float uT, uClock, uReach, uSoft, uThrough; uniform vec3 uDrift;
 uniform vec4 uStuff[13]; uniform float uShine[13];
 out vec2 vUv; out vec3 vCol;
 const float PI = 3.14159265;
@@ -96,6 +99,7 @@ void main(){
     // each has a place of its own in the room; the view moves past them, never the other way round
     float s = smoothstep(9., 20., uT), far = .9+6.6*pow(luck.z,1.2), an = luck.x*2.*PI+uClock*.012*(1.+luck.y), h = luck.w*2.-1.;
     vec3 seat = vec3(cos(an)*sqrt(1.-h*h*.8), h*.72, sin(an)*sqrt(1.-h*h*.8))*far + .06*sin(uClock*vec3(.23,.31,.27)+luck.yzx*40.);
+    seat = mod(seat-uDrift+7.6, 15.2)-7.6;
     p = mix(ring, seat, s); float R = length(p);
     mat3 G = spin(tumble); al = G*al; up = G*up;
     lit = mix(vec3(1.,.62,.26), vec3(1.,.86,.62), luck.y)*(.45+.35*sin(uClock*.8+luck.x*50.));
@@ -112,7 +116,8 @@ void main(){
 
     // In the air a letter tumbles freely; as it lands it turns into its place, and keeps a slight tilt of its own.
     vec3 V = normalize(uEye-p); float away = 1.-smoothstep(.45,1.,land);
-    if (dot(n,V) < 0. && land > .5) { al = -al; n = -n; }                            // from behind it still reads
+    float inside = dot(n,V) < 0. ? 1. : 0.;
+    if (inside > .5 && land > .5) { al = -al; n = -n; }                              // from behind it still reads
     mat3 F = mat3(al,up,n)*spin(mix((luck.yzx-.5)*vec3(.26,.32,0.)+vec3(0,0,d.w), tumble*1.6, away));
     al = F[0]; up = F[1]; n = F[2];
 
@@ -125,12 +130,13 @@ void main(){
     float nl = dot(N,uKey), body = .13+(.08+.92*sh)*.50*smoothstep(-.15,1.,nl);
     float env = studio(reflect(-V,N))*(.30+.70*sh), shine = pow(max(dot(N,H),0.),tight)*(.10+.90*sh);
     lit = S.rgb*(body+.62*env*S.w) + mix(S.rgb,vec3(1.,.95,.86),.55)*(shine*.85+.22*env*env)*S.w;
-    lit *= .84+.32*luck.y;
+    lit *= (.84+.32*luck.y)*mix(1., .45, inside*step(.1,fract(d.z)))*mix(1., .5, uThrough);
     vec3 idle = mix(S.rgb,vec3(1.,.66,.30),.55)*(.15+.20*luck.z);
     lit = mix(idle, lit, smoothstep(.55,1.,land)) + S.rgb*.35*sin(PI*land)*step(.6,luck.x);
     size *= mix(.66, 1., smoothstep(0.,.8,land));
   }
   lit *= smoothstep(0.,1.4,uT+.6*luck.x-.3);
+  lit *= smoothstep(size*2.2, size*7., length(p-uEye));                             // letters you fly through melt away
   vec3 v = (uView*vec4(p,1)).xyz; mat3 W = mat3(uView);
   vec2 x = onscreen(W*al,v), y = onscreen(W*up,v); float lx = length(x)+1e-5, ly = length(y)+1e-5;
   x *= max(lx,.20)/lx; y *= max(ly,.20)/ly;                                          // edge-on, but never quite gone
@@ -221,11 +227,46 @@ class Watch:
         for name in ("cursor_pos", "mouse_button", "scroll", "key"): getattr(glfw, f"set_{name}_callback")(self.win, getattr(self, "on_" + name))
 
     def restart(self):
-        self.t, self.down = 0.0, None
+        self.t, self.down = 0.0, None; self.dist, self.R = 5.0, np.eye(3)
         self.apart, self.want_apart = 1.0, None          # None: the script decides
-        self.yaw = self.pitch = 0.0; self.zoom = 1.0; self.want = [0.0, 0.0, 1.0]; self.pan = np.zeros(2); self.moving = None
+        self.moving, self.xray = None, getattr(self, "xray", False); self.home(True)
         self.extra, self.lag, self.slow, self.over, self.want_over = 0.0, 0.0, False, 0.0, 0.0
         self.wound, self.want_wound, self.stem, self.last_setting = 0.0, 0, 0.0, None
+
+    def home(self, now=False):
+        """Back to where the camera would be by itself."""
+        self.going_home = not now
+        if now:
+            self.Q, self.spin = np.eye(3), np.zeros(2)         # how you have turned it, and the turning still to come
+            self.where, self.drift, self.glide = np.zeros(3), np.zeros(3), np.zeros(3)
+            self.zoom, self.want_zoom, self.free = 1.0, 1.0, 0.0
+
+    def travel(self, dt):
+        """Fly. The point you look at moves with you, so turning always happens about what is in front of you."""
+        key = lambda *k: any(glfw.get_key(self.win, q) == glfw.PRESS for q in k)
+        push = np.array([key(glfw.KEY_D, glfw.KEY_RIGHT) - key(glfw.KEY_A, glfw.KEY_LEFT), key(glfw.KEY_E, glfw.KEY_PAGE_UP) - key(glfw.KEY_Q, glfw.KEY_PAGE_DOWN), key(glfw.KEY_W, glfw.KEY_UP) - key(glfw.KEY_S, glfw.KEY_DOWN)], float)
+        if push.any(): self.going_home, self.free = False, 1.0
+        fast = 2.4 if key(glfw.KEY_LEFT_SHIFT, glfw.KEY_RIGHT_SHIFT) else 1.0
+        self.glide += (push * fast - self.glide) * (1 - np.exp(-9 * dt))              # eases in and out
+        go = self.glide * dt; self.slide(go[0] * self.dist * .55, go[1] * self.dist * .55)
+        self.want_zoom = float(np.clip(self.want_zoom * np.exp(-1.25 * go[2]), .05, 1.9))
+        if self.want_zoom <= .0501 and go[2] > 0: self.slide(0, 0, go[2] * .5)        # as close as it gets: keep going, through it
+        turn = self.spin * (1 - np.exp(-14 * dt)); self.spin = self.spin - turn
+        self.Q = ry(turn[0]) @ rx(turn[1]) @ self.Q
+        if self.going_home:
+            k = np.exp(-4 * dt); self.where, self.drift, self.want_zoom, self.free = self.where * k, self.drift * k, 1 + (self.want_zoom - 1) * k, self.free * k
+            w = np.arccos(np.clip((np.trace(self.Q) - 1) / 2, -1, 1))
+            if w > 1e-3 and w < np.pi - 1e-2:
+                v = np.array([self.Q[2, 1] - self.Q[1, 2], self.Q[0, 2] - self.Q[2, 0], self.Q[1, 0] - self.Q[0, 1]]) / (2 * np.sin(w)); a = w * k
+                K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]]); self.Q = np.eye(3) + np.sin(a) * K + (1 - np.cos(a)) * K @ K
+            elif w >= np.pi - 1e-2: self.Q = ry(.03) @ self.Q
+            elif np.abs(self.where).max() < 1e-3: self.home(True)
+        self.zoom += (self.want_zoom - self.zoom) * (1 - np.exp(-9 * dt))
+        u, _, v = np.linalg.svd(self.Q); self.Q = u @ v
+
+    def slide(self, right, up, ahead=0.0):
+        d = np.array([right, up, -ahead]); self.drift = self.drift + d
+        self.where = np.clip(self.where + self.R.T @ d, -5, 5)
 
     def setup(self):
         rows = _m["rows"]; rows = np.column_stack([rows, rng.random((len(rows), 4))])
@@ -352,8 +393,7 @@ class Watch:
         for when in (26.4, 27.1, 27.8):                                                        # three strokes of winding
             if t - dt < when <= t and self.want_apart is None: self.want_wound += 5
         self.wound += (self.want_wound - self.wound) * (1 - np.exp(-6 * dt))
-        k = 1 - np.exp(-9 * dt)
-        self.yaw += (self.want[0] - self.yaw) * k; self.pitch += (self.want[1] - self.pitch) * k; self.zoom += (self.want[2] - self.zoom) * k
+        self.travel(dt)
         self.over += (self.want_over - self.over) * (1 - np.exp(-3.2 * dt))
 
     def draw(self):
@@ -363,23 +403,26 @@ class Watch:
         tilt, turn, dist, high, over = shot(self.t); over += self.over
         if self.want_apart is not None:
             a = smooth(0, 1, self.apart); tilt, turn, dist, high = tilt + 1.0 * a, turn + .45 * a, dist + 5.3 * a, high - .72 * a
-        idle = smooth(END - 2, END + 3, self.t); turn += idle * .22 * np.sin(self.clock * .35); tilt += idle * .06 * np.sin(self.clock * .27)
+        idle = smooth(END - 2, END + 3, self.t) * (1 - self.free); turn += idle * .22 * np.sin(self.clock * .35); tilt += idle * .06 * np.sin(self.clock * .27)
         dist *= self.zoom * max(1, .80 * h / w)
-        R = rx(-tilt + self.pitch) @ ry(0) @ rz(0); R = ry(self.yaw) @ R @ rz(turn * smooth(0, .5, tilt)) @ ry(turn * (1 - smooth(0, .5, tilt))) @ ry(over)
-        shift, eye = np.array([0, 0, -high]), np.array([*-self.pan, dist]); view = np.eye(4); view[:3, 3] = *self.pan, -dist; self.dist = dist
-        n, f = .05, 40.; proj = np.array([[h / w / FOV, 0, 0, 0], [0, 1 / FOV, 0, 0], [0, 0, (f + n) / (n - f), 2 * f * n / (n - f)], [0, 0, -1, 0]])
+        R = self.Q @ rx(-tilt) @ rz(turn * smooth(0, .5, tilt)) @ ry(turn * (1 - smooth(0, .5, tilt))) @ ry(over)
+        self.R, self.dist = R, dist
+        shift, eye = np.array([0, 0, -high]) - self.where, np.array([0, 0, dist]); view = np.eye(4); view[2, 3] = -dist
+        lamp = LAMP.copy(); lamp[:3, 3] += LAMP[:3, :3] @ (R @ self.where)                      # the lamp stays with the watch, not with you
+        n, f = .02, 40.; proj = np.array([[h / w / FOV, 0, 0, 0], [0, 1 / FOV, 0, 0], [0, 0, (f + n) / (n - f), 2 * f * n / (n - f)], [0, 0, -1, 0]])
         self.bind(0, self.pose); glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 4, len(PARTS), GL_RGBA, GL_FLOAT, self.poses())
         self.bind(2, self.tiles); self.bind(3, 0)
         both = dict(uPose=0, uTurn=R, uShift=shift, uT=self.t)
         glEnable(GL_DEPTH_TEST); glDepthMask(True); glDisable(GL_BLEND)
         glBindVertexArray(self.skin)
         glBindFramebuffer(GL_FRAMEBUFFER, self.shadow_fb); glViewport(0, 0, 1536, 1536); glClear(GL_DEPTH_BUFFER_BIT)
-        self.Pskin.use(**both, uView=np.eye(4), uProj=LAMP); glDrawElements(GL_TRIANGLES, self.tris, GL_UNSIGNED_INT, None)
+        self.Pskin.use(**both, uView=np.eye(4), uProj=lamp); glDrawElements(GL_TRIANGLES, self.tris, GL_UNSIGNED_INT, None)
         glBindFramebuffer(GL_FRAMEBUFFER, self.targets[0][0]); glViewport(0, 0, w, h); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
-        glColorMask(False, False, False, False); self.Pskin.use(uView=view, uProj=proj); glDrawElements(GL_TRIANGLES, self.tris, GL_UNSIGNED_INT, None); glColorMask(True, True, True, True)
+        if not self.xray:
+            glColorMask(False, False, False, False); self.Pskin.use(uView=view, uProj=proj); glDrawElements(GL_TRIANGLES, self.tris, GL_UNSIGNED_INT, None); glColorMask(True, True, True, True)
         self.bind(3, self.shadow); glDepthMask(False); glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
         glBindVertexArray(self.vao)
-        self.P.use(**both, uTiles=2, uShadow=3, uLamp=LAMP, uView=view, uProj=proj, uEye=eye, uKey=KEY, uClock=self.clock, uReach=dist * FOV * max(w / h, 1) * 1.18, uSoft=.65 * self.floating)
+        self.P.use(**both, uTiles=2, uShadow=3, uLamp=lamp, uDrift=self.drift, uThrough=float(self.xray), uView=view, uProj=proj, uEye=eye, uKey=KEY, uClock=self.clock, uReach=dist * FOV * max(w / h, 1) * 1.18, uSoft=.65 * self.floating)
         glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, self.count)
         glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glBindVertexArray(self.bare)
         def full(to, prog, src, **u):
@@ -401,15 +444,15 @@ class Watch:
 
     def on_cursor_pos(self, win, x, y):
         if self.moving:                                      # the point under the cursor stays under it
-            k = 2 * self.dist * FOV / glfw.get_window_size(win)[1]; self.pan = np.clip(self.pan + [(x - self.moving[0]) * k, (self.moving[1] - y) * k], -3, 3); self.moving = (x, y)
+            k = 2 * self.dist * FOV / glfw.get_window_size(win)[1]; self.slide((self.moving[0] - x) * k, (y - self.moving[1]) * k); self.moving = (x, y); self.free, self.going_home = 1.0, False
         if not self.down: return
         dx, dy = x - self.down[0], y - self.down[1]; self.down = (x, y)
-        self.want[0] += dx * .007; self.want[1] = float(np.clip(self.want[1] + dy * .006, -1.5, 1.9))
+        self.spin = self.spin + [dx * .006, dy * .006]; self.free, self.going_home = 1.0, False
 
     def skip(self):
         self.t, self.extra, self.want_wound = END, round(self.extra / .4) * .4, self.want_wound + 0
 
-    def on_scroll(self, win, dx, dy): self.want[2] = float(np.clip(self.want[2] * np.exp(-dy * .12), .16, 1.8))
+    def on_scroll(self, win, dx, dy): self.want_zoom, self.going_home, self.free = float(np.clip(self.want_zoom * np.exp(-dy * .12), .05, 1.9)), False, 1.0
 
     def on_key(self, win, key, code, action, mods):
         if action != glfw.PRESS: return
@@ -420,8 +463,10 @@ class Watch:
             else:
                 if self.want_apart is None: self.apart = 0.0
                 self.want_apart = 0.0 if (self.want_apart or 0) > .5 else 1.0
-        elif key == glfw.KEY_W: self.want_wound += 5
-        elif key == glfw.KEY_S: self.slow = not self.slow
+        elif key == glfw.KEY_C: self.want_wound += 5
+        elif key == glfw.KEY_T: self.slow = not self.slow
+        elif key == glfw.KEY_X: self.xray = not self.xray
+        elif key == glfw.KEY_H: self.home()
         elif key == glfw.KEY_B: self.want_over = 0.0 if self.want_over else np.pi
         elif key in (glfw.KEY_F, glfw.KEY_F11):
             if self.windowed: glfw.set_window_monitor(win, None, *self.windowed, 0); self.windowed = None

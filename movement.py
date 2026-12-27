@@ -73,6 +73,8 @@ class Part:
         self.rows.append(np.column_stack([f(self.id), q, unit(np.broadcast_to(along, (n, 3)).astype(float)), f(em * U), unit(np.broadcast_to(up, (n, 3)).astype(float)), tw[:, 0], tw[:, 1], o, f(stuff),
                                           rng.normal(0, .05, n) if lean is None else f(lean), rng.random((n, 4))]))
 
+    def hollow(self): self.rows[-1][:, 14] += .25        # a round, open piece: you see its far side through it, a little darker
+
     def skin(self, V, T):
         V = np.asarray(V, float).copy(); V[:, :2] *= U
         self.T.append(np.asarray(T, int) + self.nv); self.V.append(V); self.nv += len(V)
@@ -140,6 +142,7 @@ class Part:
             if g.geom_type != "Polygon": continue
             for ring, hole in [(g.exterior, 0)] + [(i, 1) for i in g.interiors]:
                 P = np.array(ring.coords)[:-1]
+                if ring.is_ccw == bool(hole): P = P[::-1]          # so the words read from outside
                 for k in range(n): self.trace(P, z0 + (k + .5) * (z1 - z0) / n, em, stuff, closed=True, tilt=np.pi / 2, order=order)
                 if skin:
                     Q = np.array(ring.simplify(.02).coords); m = len(Q); i = np.arange(m - 1)
@@ -171,12 +174,7 @@ class Part:
         n = columns or max(3, int(round(TAU * r / (em * .9)))); L = abs(z1 - z0) / U
         for k in range(n):
             a = (k + .5 * (k % 2)) * TAU / n; t = run(L, em); o = 0 * t[:, 0]
-            self.put(np.column_stack([o + r * np.cos(a), o + r * np.sin(a), z0 + (z1 - z0) * t[:, 2] / L]), [0, 0, 1], [np.sin(a), -np.cos(a), 0], t, em, stuff, order)
-        self.tube(r * .9, z0, z1)
-
-    def tube(self, r, z0, z1, n=20):
-        a = np.linspace(0, TAU, n + 1); i = np.arange(n); V = np.vstack([np.column_stack([r * np.cos(a), r * np.sin(a), np.full(n + 1, z)]) for z in (z0, z1)])
-        self.skin(V, np.vstack([np.stack([i, i + 1, i + n + 1], 1), np.stack([i + 1, i + n + 2, i + n + 1], 1)]))
+            self.put(np.column_stack([o + r * np.cos(a), o + r * np.sin(a), z0 + (z1 - z0) * t[:, 2] / L]), [0, 0, 1], [np.sin(a), -np.cos(a), 0], t, em, stuff, order); self.hollow()
 
     def teeth(self, N, m, z, stuff, em=None, r=None, turn=0.0, tilt=0.0):
         """One letter for every tooth, standing out from the rim. The first points along x, so wheels can be meshed exactly."""
@@ -193,8 +191,9 @@ class Part:
         for k in range(leaves):
             a = k * TAU / leaves; t = run(L, em); o = 0 * t[:, 0]
             self.put(np.column_stack([o + (r + .12) * np.cos(a), o + (r + .12) * np.sin(a), z0 + (z1 - z0) * t[:, 2] / L]), [0, 0, 1], [np.cos(a), np.sin(a), 0], t, em, stuff, .8, 0.0)
-        self.tube(r * .78, z0, z1)
-        for z in (z0, z1): self.face(Point(0, 0).buffer(r * .82), z, .30, stuff, order=.8)
+            a += np.pi / leaves; t = run(L, em * .8); o = 0 * t[:, 0]                   # and the floor between two leaves
+            self.put(np.column_stack([o + r * .74 * np.cos(a), o + r * .74 * np.sin(a), z0 + (z1 - z0) * t[:, 2] / L]), [0, 0, 1], [np.sin(a), -np.cos(a), 0], t, em * .8, stuff, .8, 0.0); self.hollow()
+        for z in (z0, z1): self.face(ring(r * .3, r * .95), z, .30, stuff, order=.8, skin=False)
 
 
 def ring(r0, r1, at=(0, 0)): return Point(*at).buffer(r1, 48).difference(Point(*at).buffer(r0, 48)) if r0 > 0 else Point(*at).buffer(r1, 48)
@@ -243,7 +242,7 @@ def screw(name, at, z, start, lift, face=-1, r=.85, long=.075, stuff=BLUE, group
     head = Point(0, 0).buffer(r).difference(LineString([-2 * s, 2 * s]).buffer(.13, cap_style="flat"))
     p.face(head, z + face * .012, .30, stuff, margin=.08); p.edge(Point(0, 0).buffer(r), min(z, z + face * .012), max(z, z + face * .012), .28, stuff, skin=False)
     n = 5; L = n * TAU * .42; t = run(L, .27); a = t[:, 2] / .42; c, q, o = np.cos(a), np.sin(a), 0 * a
-    p.put(np.column_stack([.42 * c, .42 * q, z - face * long * t[:, 2] / L]), np.column_stack([-q, c, o]), [0, 0, 1], t, .27, STEEL, .9); p.tube(.34, z, z - face * long, 10)
+    p.put(np.column_stack([.42 * c, .42 * q, z - face * long * t[:, 2] / L]), np.column_stack([-q, c, o]), [0, 0, 1], t, .27, STEEL, .9); p.hollow()
     return p
 
 
@@ -378,17 +377,14 @@ def build():
         L = x1 - x0; n = max(3, int(round(TAU * r / (em * .92)))) if lengthways else max(1, int(round(L / (em * .95))))
         for k in range(n):
             if lengthways:
-                a_ = k * TAU / n; t = run(L, em); o = 0 * t[:, 0]; part.put(np.column_stack([x0 + t[:, 2], o + r * np.cos(a_), o + r * U * np.sin(a_)]), [1, 0, 0], [0, -np.sin(a_), np.cos(a_)], t, em, stuff, order)
+                a_ = k * TAU / n; t = run(L, em); o = 0 * t[:, 0]; part.put(np.column_stack([x0 + t[:, 2], o + r * np.cos(a_), o + r * U * np.sin(a_)]), [1, 0, 0], [0, np.sin(a_), -np.cos(a_)], t, em, stuff, order); part.hollow()
             else:
                 t = run(TAU * r, em); a_ = t[:, 2] / r; o = 0 * a_
-                part.put(np.column_stack([o + x0 + (k + .5) * L / n, r * np.cos(a_), r * U * np.sin(a_)]), np.column_stack([o, -np.sin(a_), np.cos(a_)]), [1, 0, 0], t, em, stuff, order)
-        a_ = np.linspace(0, TAU, 25); i = np.arange(24); q_ = r * .93
-        part.skin(np.vstack([np.column_stack([0 * a_ + x_, q_ * np.cos(a_), q_ * U * np.sin(a_)]) for x_ in (x0, x1)]), np.vstack([np.stack([i, i + 1, i + 25], 1), np.stack([i + 1, i + 26, i + 25], 1)]))
+                part.put(np.column_stack([o + x0 + (k + .5) * L / n, r * np.cos(a_), r * U * np.sin(a_)]), np.column_stack([o, -np.sin(a_), np.cos(a_)]), [1, 0, 0], t, em, stuff, order); part.hollow()
     def cap(part, x, r0, r1, em, stuff):
         for r in np.arange(r1 - em * .5, max(r0, .1), -em * .93):
             t = run(TAU * r, em); a_ = t[:, 2] / r; o = 0 * a_
             part.put(np.column_stack([o + x, r * np.cos(a_), r * U * np.sin(a_)]), np.column_stack([o, -np.sin(a_), np.cos(a_)]), np.column_stack([o, np.cos(a_), np.sin(a_)]), t, em, stuff, .8)
-        a_ = np.linspace(0, TAU, 25); part.skin(np.vstack([[[x, 0, 0]], np.column_stack([0 * a_ + x, r1 * .96 * np.cos(a_), r1 * .96 * U * np.sin(a_)])]), [[0, i_, i_ + 1] for i_ in range(1, 25)])
     def cogs(part, x, r, N, em, stuff, lean=0.0):                                    # teeth on the end of a pinion, pointing along the stem
         a_ = np.arange(N) * TAU / N; g_ = np.array([SLIM[i] for i in rng.integers(len(SLIM), size=N)], float); o = 0 * a_
         part.put(np.column_stack([o + x, r * np.cos(a_), r * U * np.sin(a_)]), np.column_stack([o, -np.sin(a_), np.cos(a_)]), [1, 0, 0], g_, em, stuff, .9, lean)
