@@ -223,7 +223,7 @@ CLICK = BARREL + pol(M_WIND * 24 + 2.0, 158)
 
 # ------------------------------------------------------------ the parts, in the order a watchmaker fits them
 
-def wheel(name, N, m, at, z, start, lift, spokes, rim, hub, stuff=GOLD, width=.62, em=.36, turn=0.0):
+def wheel(name, N, m, at, z, start, lift, spokes, rim, hub, stuff=BRIGHT, width=.62, em=.36, turn=0.0):
     p = Part(name, start, 1.3, lift, at); root = m * N / 2 - 1.05 * m
     p.face(ring(root - rim, root), z, em, stuff); p.face(ring(0, hub), z, em, stuff)
     p.edge(ring(0, root - rim), z - .006, z + .006, .30, BRIGHT, skin=False)
@@ -268,9 +268,9 @@ def build():
     p.face(unary_union([ring(rb - 1.5, rb - .55), ring(.85, 2.1)] + [bar(pol(1.9, 72 * k), pol(rb - 1.2, 72 * k), .8) for k in range(5)]), -.214, .38, PALE)
 
     # ---- the going train
-    w = wheel("centre wheel", 80, M_CENTRE, C, -.110, 1.5, -2.2, 5, .95, 1.5, width=.70); w.pinion(12, M_BARREL, -.205, -.122); w.rod(.40, -.275, .112, .30, STEEL)
-    w = wheel("third wheel", 60, M_THIRD, T, -.166, 2.4, -2.9, 5, .80, 1.05); w.pinion(10, M_CENTRE, -.150, -.090); w.rod(.24, -.262, -.02, .26, STEEL)
-    w = wheel("fourth wheel", 70, M_FOURTH, F, -.072, 3.2, -1.3, 5, .72, .95); w.pinion(8, M_THIRD, -.195, -.092); w.rod(.24, -.262, .112, .26, STEEL)
+    w = wheel("centre wheel", 80, M_CENTRE, C, -.110, 1.5, -2.2, 5, 1.45, 1.7, width=.95); w.pinion(12, M_BARREL, -.205, -.122); w.rod(.40, -.275, .112, .30, STEEL)
+    w = wheel("third wheel", 60, M_THIRD, T, -.166, 2.4, -2.9, 5, 1.15, 1.2); w.pinion(10, M_CENTRE, -.150, -.090); w.rod(.24, -.262, -.02, .26, STEEL)
+    w = wheel("fourth wheel", 70, M_FOURTH, F, -.072, 3.2, -1.3, 5, 1.05, 1.1); w.pinion(8, M_THIRD, -.195, -.092); w.rod(.24, -.262, .112, .26, STEEL)
 
     # ---- the escapement
     e = Part("escape wheel", 4.0, 1.1, -1.9, E); z = -.128
@@ -326,9 +326,9 @@ def build():
     train = train.buffer(1.6).buffer(-2.6).buffer(1.0).intersection(disc).difference(top.buffer(.35))
     cock = unary_union([blob((*B, 2.7), (-14.2, .2, 2.3)), blob((-14.6, -.6, 2.4), (-13.9, 2.6, 2.0))]).buffer(1.2).buffer(-1.2).intersection(disc).difference(top.buffer(.35))
     holes = lambda s_, *h: s_.difference(unary_union([Point(*p_).buffer(r_) for p_, r_ in h]))
-    p = Part("train bridge", 5.6, 1.6, -5.5); p.slab(holes(train, (C, .95), (T, .85), (F, .85), (E, .75)), *BZ, .42, ROSE, "waves", "back", angle=np.radians(62))
-    p = Part("barrel bridge", 5.0, 1.9, -5.7); p.slab(holes(top, (BARREL, 1.1), (CROWNWHEEL, .8)), *BZ, .42, ROSE, "waves", "back", angle=np.radians(62))
-    p = Part("balance cock", 8.8, 1.2, -5.6); p.slab(holes(cock, (B, 1.35)), *BZ, .40, ROSE, "waves", "back", angle=np.radians(62))
+    p = Part("train bridge", 5.6, 1.6, -5.5); p.slab(holes(train, (C, .95), (T, .85), (F, .85), (E, .75)), *BZ, .38, ROSE, "waves", "back", angle=np.radians(62), trim=PALE)
+    p = Part("barrel bridge", 5.0, 1.9, -5.7); p.slab(holes(top, (BARREL, 1.1), (CROWNWHEEL, .8)), *BZ, .38, ROSE, "waves", "back", angle=np.radians(62), trim=PALE)
+    p = Part("balance cock", 8.8, 1.2, -5.6); p.slab(holes(cock, (B, 1.35)), *BZ, .38, ROSE, "waves", "back", angle=np.radians(62), trim=PALE)
     for k, c in enumerate(((-13.6, 8.4), (-4.4, 14.9), (14.9, 4.6), (12.9, 10.6))): screw(f"bridge screw {k}", c, -.285, 9.7 + .1 * k, -7.7)
     for k, c in enumerate(((6.8, -13.6), (-5.2, -14.2), (13.5, -7.5))): screw(f"train screw {k}", c, -.285, 10.1 + .1 * k, -7.5)
     screw("cock screw", (-14.4, 1.2), -.285, 10.4, -7.6, r=1.0)
@@ -367,7 +367,7 @@ def build():
     plate = unary_union([ring(15.5, 18.3), *[Point(*c_).buffer(r1) for c_, r1 in ((C, 2.3), (T, 1.75), (F, 1.75), (E, 1.0), (P, .95), (B, 2.4), (BARREL, 2.4), (MINUTE, 1.5))], keyless, A(C, MINUTE), A(MINUTE, (8, -2)), *arms])
     plate = plate.buffer(.9).buffer(-.9).intersection(Point(0, 0).buffer(18.3, 96))
     plate = plate.difference(unary_union([box(12.1, -2.75, 14.0, 2.75), box(9.65, -2.55, 12.1, 2.55), *[Point(*c_).buffer(r1) for c_, r1 in ((C, .95), (T, .55), (F, .75), (E, .5), (P, .5), (B, .9), (BARREL, .95))]]))
-    p = Part("mainplate", 4.2, 2.4, 0.0); p.slab(plate, -.046, 0, .44, ROSE, "pearls", "both", side=ROSE)
+    p = Part("mainplate", 4.2, 2.4, 0.0); p.slab(plate, -.046, 0, .44, DEEP, "pearls", "both", side=DEEP, trim=ROSE)
     for k, (c_, r1) in enumerate(((T, .55), (F, .7), (E, .5), (P, .48), (B, .75), (BARREL, .9))): jewel(f"plate jewel {k}", c_, .003, 6.4 + .1 * k, .35, r1 - .06, False, 1)
 
     # ======== then the movement is turned over: the dial side
@@ -408,22 +408,21 @@ def build():
 
     # ---- motion works: one turn an hour becomes one turn in twelve
     p = Part("cannon pinion", 15.4, .9, .9, C, "b"); p.pinion(12, M_MOTION, .008, .030, em=.34); p.rod(.62, .030, .128, .30, STEEL)
-    r_ = M_MOTION * 18; p = Part("minute wheel", 15.8, 1.0, 1.3, MINUTE, "b"); p.face(unary_union([ring(r_ - 1.0, r_ - .2), ring(0, 1.15), *[bar((0, 0), pol(r_ - .5, 60 * k), .6) for k in range(3)], *[bar((0, 0), -pol(r_ - .5, 60 * k), .6) for k in range(3)]]), .020, .34, GOLD); p.teeth(36, M_MOTION, .020, GOLD); p.pinion(10, M_MOTION, .034, .062, em=.30)
-    r_ = M_MOTION * 20; p = Part("hour wheel", 16.2, 1.0, 1.9, C, "b"); p.face(unary_union([ring(r_ - .95, r_ - .2), ring(.9, 1.6), *[bar(pol(1.2, 60 * k), pol(r_ - .5, 60 * k), .6) for k in range(6)]]), .050, .34, GOLD); p.teeth(40, M_MOTION, .050, GOLD); p.rod(1.0, .050, .098, .30, GOLD)
+    r_ = M_MOTION * 18; p = Part("minute wheel", 15.8, 1.0, 1.3, MINUTE, "b"); p.face(unary_union([ring(r_ - 1.3, r_ - .2), ring(0, 1.15), *[bar((0, 0), pol(r_ - .5, 60 * k), .6) for k in range(3)], *[bar((0, 0), -pol(r_ - .5, 60 * k), .6) for k in range(3)]]), .020, .34, BRIGHT); p.teeth(36, M_MOTION, .020, BRIGHT); p.pinion(10, M_MOTION, .034, .062, em=.30)
+    r_ = M_MOTION * 20; p = Part("hour wheel", 16.2, 1.0, 1.9, C, "b"); p.face(unary_union([ring(r_ - 1.3, r_ - .2), ring(.9, 1.6), *[bar(pol(1.2, 60 * k), pol(r_ - .5, 60 * k), .6) for k in range(6)]]), .050, .34, BRIGHT); p.teeth(40, M_MOTION, .050, BRIGHT); p.rod(1.0, .050, .098, .30, GOLD)
 
     # ---- dial and hands
     d_in, d_out = 13.7, 18.2
-    nums = [(12 if h == 0 else h, pol(15.55, 90 - 30 * h)) for h in range(12)]
-    gaps = unary_union([box(c_[0] - (1.30 if h > 9 else .66), c_[1] - .98, c_[0] + (1.30 if h > 9 else .66), c_[1] + .98).buffer(.15) for h, c_ in nums])
     p = Part("dial", 16.8, 1.7, 2.8, group="b"); full = ring(d_in, d_out)
-    p.face(ring(d_in + .4, 17.35).difference(gaps), .080, .42, PALE, skin=False); p.flat(full, .076); p.edge(full, .062, .078, .36, GOLD, skin=False); p.bevel(full, .079, .42, BRIGHT, 1)
-    for k in range(60):                                                              # the minute track: one letter a minute
-        c_ = pol(1, 90 - 6 * k); t = np.array([SLIM[rng.integers(len(SLIM))]], float); p.put([[*(c_ * 17.75), .083]], [[c_[1], -c_[0], 0]], [[*c_, 0]], t, .95 if k % 5 == 0 else .60, BRIGHT if k % 5 == 0 else GOLD, k / 60, 0.0)
-    for h, c_ in nums:
-        s_ = str(h)
-        for k, ch in enumerate(s_):
-            for z_, st in ((.084, DEEP), (.094, GOLD)): p.put([[c_[0] + (k - (len(s_) - 1) / 2) * 1.55, c_[1] - .1, z_]], [1, 0, 0], [0, 1, 0], np.array([[DIGITS[int(ch)], .6]], float), 2.75, st, h % 12 / 12, 0.0)
-    p = Part("small dial", 17.6, 1.0, 2.8, F, "b"); p.face(ring(2.55, 3.55), .080, .34, PALE); p.face(ring(3.58, 3.95), .083, .34, GOLD, margin=.02); p.face(box(-.7, -5.2, .7, -3.8), .079, .34, PALE, "lines")
+    marks = [LineString([pol(14.55, 90 - 30 * h + e_), pol(16.75, 90 - 30 * h + e_)]).buffer(.36, cap_style="flat") for h in range(12) for e_ in ((-1.5, 1.5) if h == 0 else (0,))]
+    p.face(full.difference(unary_union(marks).buffer(.03)), .080, .33, PALE, skin=False, margin=.05); p.flat(full, .076); p.edge(full, .062, .078, .33, GOLD, skin=False)
+    for h in range(12):
+        for e_ in ((-1.5, 1.5) if h == 0 else (0,)):                                  # applied markers: a slim gold bar, its letters running outward
+            a_ = 90 - 30 * h + e_; c_ = pol(1, a_); g_ = np.array([-c_[1], c_[0]])
+            for o in (-.24, .0, .24): p.trace(np.array([c_ * 14.5 + g_ * o, c_ * 16.8 + g_ * o]), .092, .31, BRIGHT, order=h / 12)
+    for k in range(60):                                                              # the minute track: one small letter a minute
+        c_ = pol(1, 90 - 6 * k); t = np.array([SLIM[rng.integers(len(SLIM))]], float); p.put([[*(c_ * 17.55), .086]], [[c_[1], -c_[0], 0]], [[*c_, 0]], t, .52, GOLD, k / 60, 0.0)
+    p = Part("small dial", 17.6, 1.0, 2.8, F, "b"); p.face(ring(2.55, 3.55), .080, .28, PALE); p.face(ring(3.58, 3.95), .083, .34, GOLD, margin=.02); p.face(box(-.7, -5.2, .7, -3.8), .079, .34, PALE, "lines")
     for k in range(12): c_ = pol(1, 30 * k); p.put([[*(c_ * 3.05), .084]], [[c_[1], -c_[0], 0]], [[*c_, 0]], np.array([SLIM[5]], float), .5, DARK, k / 12, 0.0)
 
     def hand(name, start, lift, z, y0, y1, w0, w1, hub, stuff=HANDS, at=C, em=.36):   # a dauphine hand: two polished slopes meeting on a ridge
@@ -441,7 +440,7 @@ def build():
 
     # ---- the case
     zb, zt = -.345, .085; mid_ = Point(0, 0).buffer(19.55, 128); p = Part("case", 17.2, 2.2, -8.3, group="c")
-    p.edge(mid_, zb, zt, .56, GOLD); p.edge(Point(0, 0).buffer(18.75, 96), zb + .02, zt - .01, .60, DEEP); p.face(ring(18.8, 19.5), zt, .50, BRIGHT, skin=False)
+    p.edge(mid_, zb, zt, .44, GOLD); p.edge(Point(0, 0).buffer(18.75, 96), zb + .02, zt - .01, .60, DEEP); p.face(ring(18.8, 19.5), zt, .50, BRIGHT, skin=False)
     for sx in (-1, 1):
         for sy in (-1, 1):                                                           # four lugs, sloping down towards the wrist
             prof = lambda y: zt - .03 - .85 * np.maximum(0, (y - 19.0) * U) ** 2 * 2.2
@@ -462,9 +461,9 @@ def build():
     for k in range(2): 
         q_ = np.array([16.9 * np.cos(2.6 + 3.6 * k), 16.9 * np.sin(2.6 + 3.6 * k)]); p = Part(f"case clamp {k}", 13.0, .6, -6.6); p.slab(blob((*q_, 1.0), (*(q_ * 1.06), 1.0)), -.302, -.290, .30, STEEL); screw(f"clamp screw {k}", q_, -.304, 13.4, -7.6, r=.65)
     p = Part("bezel", 18.8, 1.7, 5.3, group="c")
-    for k in range(11):                                                              # a rounded ring: letters turn all the way over it
-        f_ = np.pi * 1.06 * k / 10 - .1; R_ = 19.15 + 1.15 * np.cos(f_); z_ = .088 + 1.5 * U * np.sin(f_); a_ = -np.linspace(0, TAU, 400) + rng.random() * 6; n0 = len(p.rows)
-        p.trace(R_ * np.stack([np.cos(a_), np.sin(a_)], 1), z_, .52, BRIGHT if k in (3, 7) else GOLD, tilt=0)
+    for k in range(15):                                                              # a rounded ring: letters turn all the way over it
+        f_ = np.pi * 1.06 * k / 14 - .1; R_ = 19.15 + 1.15 * np.cos(f_); z_ = .088 + 1.5 * U * np.sin(f_); a_ = -np.linspace(0, TAU, 400) + rng.random() * 6; n0 = len(p.rows)
+        p.trace(R_ * np.stack([np.cos(a_), np.sin(a_)], 1), z_, .38, PALE if k in (4, 10) else GOLD, tilt=0)
         for r in p.rows[n0:]: c_, s_ = r[:, 1] / np.hypot(r[:, 1], r[:, 2]), r[:, 2] / np.hypot(r[:, 1], r[:, 2]); r[:, 8:11] = np.column_stack([c_ * np.sin(f_), s_ * np.sin(f_), 0 * c_ - np.cos(f_)])
     a_ = np.linspace(0, TAU, 129); fs = np.linspace(-.1, np.pi, 9); V = np.concatenate([np.column_stack([(19.15 + 1.08 * np.cos(f_)) * np.cos(a_), (19.15 + 1.08 * np.cos(f_)) * np.sin(a_), 0 * a_ + .088 + 1.4 * U * np.sin(f_)]) for f_ in fs])
     i, j = (g_.ravel() for g_ in np.meshgrid(np.arange(8), np.arange(128), indexing="ij")); o = i * 129 + j; p.skin(V, np.vstack([np.stack([o, o + 1, o + 129], 1), np.stack([o + 1, o + 130, o + 129], 1)]))
@@ -478,13 +477,15 @@ def build():
     for name, sg in (("strap top", 1), ("strap bottom", -1)):
         p = Part(name, 22.0, 1.7, -3.0, group="c"); wide = lambda y: 7.0 - 1.0 * np.clip((y - 20) / 26, 0, 1)
         zc = lambda y: -.055 - .34 * np.maximum(0, (y - 20.6) * U) ** 2 + .045 * np.exp(-((y - 23.4) / 2.2) ** 2)
-        for y in np.arange(20.6, 55, .60):
-            w_ = wide(y); t = run(2 * w_, .62); x_ = t[:, 2] - w_; o = 0 * x_; sl = (zc(y + .1) - zc(y)) / (.1 * U)
-            p.put(np.column_stack([x_, o + sg * y, o + zc(y)]), [1, 0, 0], np.column_stack([o, o + 1, o + sg * sl]), t, .62, LEATHER, (y - 20) / 36)
+        for y in np.arange(20.6, 56, .43):
+            w_ = wide(y); t = run(2 * w_, .45); x_ = t[:, 2] - w_; gone = np.clip((y - 40) / 15, 0, 1) ** 1.3; k_ = rng.random(len(t)) > gone; t, x_ = t[k_], x_[k_]
+            if not len(t): continue
+            x_ = x_ + rng.normal(0, 1, len(t)) * gone * 1.5; o = 0 * x_; sl = (zc(y + .1) - zc(y)) / (.1 * U)
+            p.put(np.column_stack([x_, o + sg * (y + rng.normal(0, 1, len(t)) * gone * 1.6), zc(y) + rng.normal(0, .06, len(t)) * gone]), [1, 0, 0], np.column_stack([o, o + 1, o + sg * sl]), t, .45, LEATHER, (y - 20) / 36)
         for e_ in (-1, 1):                                                            # saddle stitching: slanted gold letters
-            y = np.arange(21.4, 54.5, .95); sl = (zc(y + .1) - zc(y)) / (.1 * U); t = np.array([SLIM[i] for i in rng.integers(len(SLIM), size=len(y))], float)
-            p.put(np.column_stack([e_ * (wide(y) - .95), sg * y, zc(y) + .010]), [.75, .66, 0], [-.66, .75, 0], t, .85, THREAD, (y - 20) / 36)
-        y = np.linspace(19.9, 55.4, 28); w_ = wide(y); i = np.arange(27)
+            y = np.arange(21.4, 44, .80); sl = (zc(y + .1) - zc(y)) / (.1 * U); t = np.array([SLIM[i] for i in rng.integers(len(SLIM), size=len(y))], float)
+            p.put(np.column_stack([e_ * (wide(y) - .95), sg * y, zc(y) + .010]), [.75, .66, 0], [-.66, .75, 0], t, .62, THREAD, (y - 20) / 36)
+        y = np.linspace(19.9, 43, 28); w_ = wide(y); i = np.arange(27)
         p.skin(np.concatenate([np.column_stack([-w_, sg * y, zc(y) - .004]), np.column_stack([w_, sg * y, zc(y) - .004])]), np.vstack([np.stack([i, i + 1, i + 28], 1), np.stack([i + 1, i + 29, i + 28], 1)]))
         bar_ = Part(f"spring bar {'top' if sg > 0 else 'bottom'}", 21.6, .6, -8.3, group="c"); lathe(bar_, -7.3, 7.3, .5, .36, GOLD, True); bar_.at = np.array([0, sg * 22.9])
     return PARTS

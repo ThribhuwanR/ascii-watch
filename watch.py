@@ -41,21 +41,21 @@ def unit(v):
     return v / (np.linalg.norm(v, axis=-1, keepdims=True) + 1e-9)
 
 
-# ------------------------------------------------------------ materials: gold leads, the rest keeps it company
+# ------------------------------------------------------------ materials: two tones and what lies between them, burnt gold and warm ivory
 #  colour, how metallic, how tight the shine                                 in the order movement.py names them
-STUFF = [((1.00, .66, .22), 1.00, 26),      # yellow gold: wheels, case
-         ((1.00, .54, .27), .85, 18),       # rose gold: plate and bridges
-         ((.62, .45, .23), .62, 18),        # old gold: dial
-         ((.62, .34, .13), .45, 10),        # the undersides, in shade
-         ((1.10, .86, .48), 1.45, 40),      # polished edges
-         ((.80, .80, .80), 1.15, 34),       # steel
-         ((.20, .42, 1.0), 1.35, 30),       # steel, blued by heat
-         ((1.0, .07, .16), 1.60, 34),       # ruby
-         ((.10, .07, .05), .15, 8),         # printing on the dial
-         ((1.25, 1.18, 1.05), 1.35, 24),     # the hands
-         ((.20, .115, .065), .22, 7),       # leather
-         ((1.00, .70, .30), .60, 14),       # gold thread
-         ((.34, .38, .44), .90, 20)]        # glass
+STUFF = [((1.00, .64, .29), .62, 14),      # gold: wheels, case
+         ((.92, .54, .26), .58, 12),       # bridges, a little deeper
+         ((.74, .63, .47), .40, 12),       # ivory: dial, polished edges of the bridges
+         ((.50, .27, .10), .30, 8),        # plate and undersides: the background
+         ((1.00, .74, .36), .70, 16),      # light gold: markers, small polished pieces
+         ((.80, .71, .57), .55, 14),       # steel, warm
+         ((.88, .76, .56), .60, 14),       # springs and screws
+         ((1.00, .40, .15), .80, 16),      # jewels: a warm ember
+         ((.30, .20, .11), .15, 8),        # print
+         ((1.22, 1.12, .94), .66, 14),     # hands
+         ((.34, .285, .225), .22, 7),      # strap
+         ((.72, .56, .35), .35, 10),       # thread
+         ((.42, .38, .32), .50, 14)]       # glass
 NAME = {p["name"]: i for i, p in enumerate(PARTS)}
 _far = np.array([abs(p["lift"]) for p in PARTS]); ORDER = np.argsort(np.argsort(_far)) / (len(PARTS) - 1)
 SPARE = 1100                                 # letters no part needed; they stay in the air
@@ -78,7 +78,7 @@ layout(location=1) in vec4 b;       // reading direction, size
 layout(location=2) in vec4 c;       // up, tile
 layout(location=3) in vec4 d;       // width, order, material, lean
 layout(location=4) in vec4 luck;
-uniform sampler2D uPose, uShadow; uniform mat4 uView, uProj, uLamp; uniform mat3 uTurn; uniform vec3 uShift, uEye, uKey; uniform float uT, uClock, uReach, uSoft, uThrough; uniform vec3 uDrift;
+uniform sampler2D uPose, uShadow; uniform mat4 uView, uProj, uLamp; uniform mat3 uTurn; uniform vec3 uShift, uEye, uKey; uniform float uT, uClock, uReach, uSoft, uThrough; uniform vec3 uDrift; uniform mat3 uRoom;
 uniform vec4 uStuff[13]; uniform float uShine[13];
 out vec2 vUv; out vec3 vCol;
 const float PI = 3.14159265;
@@ -96,15 +96,14 @@ void main(){
   vec3 tumble = (luck.xyz-.5)*2.*PI + uClock*(luck.yzw-.5)*1.5;
   vec3 lit, p, al = vec3(1,0,0), up = vec3(0,1,0), n; float land = 0.;
   if (spare) {
-    // each has a place of its own in the room; the view moves past them, never the other way round
-    float s = smoothstep(9., 20., uT), far = .9+6.6*pow(luck.z,1.2), an = luck.x*2.*PI+uClock*.012*(1.+luck.y), h = luck.w*2.-1.;
-    vec3 seat = vec3(cos(an)*sqrt(1.-h*h*.8), h*.72, sin(an)*sqrt(1.-h*h*.8))*far + .06*sin(uClock*vec3(.23,.31,.27)+luck.yzx*40.);
-    seat = mod(seat-uDrift+7.6, 15.2)-7.6;
-    p = mix(ring, seat, s); float R = length(p);
-    mat3 G = spin(tumble); al = G*al; up = G*up;
-    lit = mix(vec3(1.,.62,.26), vec3(1.,.86,.62), luck.y)*(.45+.35*sin(uClock*.8+luck.x*50.));
-    lit *= mix(1., (1.-smoothstep(.95,1.3,R/uReach))*smoothstep(.02+.12*luck.y,.05+.2*luck.y,R/uReach), s)*smoothstep(.6,1.6,length(p-uEye));
-    size = .021*mix(1., pow(clamp(R/1.7,.4,3.2),.7), s)*(.7+.6*luck.w);
+    // Loose letters fill the room without end: each belongs to a grid that repeats for ever, fine near you, coarser further out.
+    float s = smoothstep(9., 20., uT), L = 1.3*exp2(floor(luck.w*4.));
+    vec3 q = mod((luck.xyz*2.-1.)*L + L*.02*sin(uClock*vec3(.13,.17,.15)+luck.yzx*40.) - uDrift + L, 2.*L) - L;
+    p = mix(ring, uRoom*q, s); mat3 G = spin(tumble); al = G*al; up = G*up;
+    vec3 k = abs(q)/L; float edge = 1.-smoothstep(.78,1.,max(k.x,max(k.y,k.z)));
+    lit = mix(vec3(1.,.60,.26), vec3(.90,.78,.58), luck.y)*(.34+.22*sin(uClock*.5+luck.x*50.));
+    lit *= mix(1., edge*smoothstep(.40,.75,L/uReach)*smoothstep(.10,.30,length(p-uEye)/L), s);
+    size = mix(.021, .0052*L*(.8+.7*luck.z), s);
   } else {
     vec4 A = texelFetch(uPose,ivec2(0,i),0), B = texelFetch(uPose,ivec2(1,i),0), C = texelFetch(uPose,ivec2(2,i),0), D = texelFetch(uPose,ivec2(3,i),0);
     vec4 q = vec4(a.yzw,1); mat3 R = transpose(mat3(A.xyz,B.xyz,C.xyz));
@@ -118,7 +117,7 @@ void main(){
     vec3 V = normalize(uEye-p); float away = 1.-smoothstep(.45,1.,land);
     float inside = dot(n,V) < 0. ? 1. : 0.;
     if (inside > .5 && land > .5) { al = -al; n = -n; }                              // from behind it still reads
-    mat3 F = mat3(al,up,n)*spin(mix((luck.yzx-.5)*vec3(.26,.32,0.)+vec3(0,0,d.w), tumble*1.6, away));
+    mat3 F = mat3(al,up,n)*spin(mix((luck.yzx-.5)*vec3(.20,.24,0.)+vec3(0,0,d.w), tumble*1.6, away));
     al = F[0]; up = F[1]; n = F[2];
 
     // metal
@@ -126,11 +125,11 @@ void main(){
     vec3 N = n*(dot(n,V) < 0. ? -1. : 1.), H = normalize(uKey+V);
     vec3 s3 = (uLamp*vec4(p,1)).xyz*.5+.5; float sh = 0.;
     for (int k = 0; k < 8; k++) { float g = float(k)*2.4, r = sqrt((float(k)+.5)/8.)*.008;
-      sh += textureLod(uShadow, s3.xy+vec2(cos(g),sin(g))*r, 0.).r > s3.z-.005 ? 1. : 0.; } sh = mix(sh/8., 1., uSoft);
-    float nl = dot(N,uKey), body = .13+(.08+.92*sh)*.50*smoothstep(-.15,1.,nl);
+      sh += textureLod(uShadow, s3.xy+vec2(cos(g),sin(g))*r, 0.).r > s3.z-.005 ? 1. : 0.; } sh = mix(mix(.30,1.,sh/8.), 1., uSoft);
+    float nl = dot(N,uKey), body = .17+(.14+.86*sh)*.56*smoothstep(-.35,1.,nl);
     float env = studio(reflect(-V,N))*(.30+.70*sh), shine = pow(max(dot(N,H),0.),tight)*(.10+.90*sh);
-    lit = S.rgb*(body+.62*env*S.w) + mix(S.rgb,vec3(1.,.95,.86),.55)*(shine*.85+.22*env*env)*S.w;
-    lit *= (.84+.32*luck.y)*mix(1., .45, inside*step(.1,fract(d.z)))*mix(1., .5, uThrough);
+    lit = S.rgb*(body+.62*env*S.w) + mix(S.rgb,vec3(1.,.88,.68),.50)*(shine*.50+.10*env*env)*S.w;
+    lit *= (.90+.20*luck.y)*mix(1., .45, inside*step(.1,fract(d.z)))*mix(1., .5, uThrough);
     vec3 idle = mix(S.rgb,vec3(1.,.66,.30),.55)*(.15+.20*luck.z);
     lit = mix(idle, lit, smoothstep(.55,1.,land)) + S.rgb*.35*sin(PI*land)*step(.6,luck.x);
     size *= mix(.66, 1., smoothstep(0.,.8,land));
@@ -156,7 +155,7 @@ uniform sampler2D uA; uniform vec2 uD; in vec2 uv; out vec4 o;
 void main(){ vec3 c = vec3(0); float s = 0.; for (int i = -6; i <= 6; i++) { float w = exp(-float(i*i)/12.); c += texture(uA,uv+uD*float(i)).rgb*w; s += w; } o = vec4(c/s,1); }"""
 FS_OUT = """#version 330 core
 uniform sampler2D uA, uB, uC; in vec2 uv; out vec4 o;
-void main(){ vec3 c = texture(uA,uv).rgb + texture(uB,uv).rgb*.24 + texture(uC,uv).rgb*.22;
+void main(){ vec3 c = texture(uA,uv).rgb + texture(uB,uv).rgb*.20 + texture(uC,uv).rgb*.24;
   c = mix(c, 1.-.3*exp(-(c-.7)/.3), step(.7,c)); o = vec4(c,1); }"""
 SAMPLERS = {"uPose", "uTiles", "uShadow", "uA", "uB", "uC"}
 
@@ -238,7 +237,7 @@ class Watch:
         self.going_home = not now
         if now:
             self.Q, self.spin = np.eye(3), np.zeros(2)         # how you have turned it, and the turning still to come
-            self.where, self.drift, self.glide = np.zeros(3), np.zeros(3), np.zeros(3)
+            self.where, self.glide = np.zeros(3), np.zeros(3); self.drift = getattr(self, "drift", np.zeros(3))
             self.zoom, self.want_zoom, self.free = 1.0, 1.0, 0.0
 
     def travel(self, dt):
@@ -254,7 +253,7 @@ class Watch:
         turn = self.spin * (1 - np.exp(-14 * dt)); self.spin = self.spin - turn
         self.Q = ry(turn[0]) @ rx(turn[1]) @ self.Q
         if self.going_home:
-            k = np.exp(-4 * dt); self.where, self.drift, self.want_zoom, self.free = self.where * k, self.drift * k, 1 + (self.want_zoom - 1) * k, self.free * k
+            k = np.exp(-4 * dt); self.drift = self.drift - self.Q.T @ (self.R @ self.where) * (1 - k); self.where, self.want_zoom, self.free = self.where * k, 1 + (self.want_zoom - 1) * k, self.free * k
             w = np.arccos(np.clip((np.trace(self.Q) - 1) / 2, -1, 1))
             if w > 1e-3 and w < np.pi - 1e-2:
                 v = np.array([self.Q[2, 1] - self.Q[1, 2], self.Q[0, 2] - self.Q[2, 0], self.Q[1, 0] - self.Q[0, 1]]) / (2 * np.sin(w)); a = w * k
@@ -265,8 +264,8 @@ class Watch:
         u, _, v = np.linalg.svd(self.Q); self.Q = u @ v
 
     def slide(self, right, up, ahead=0.0):
-        d = np.array([right, up, -ahead]); self.drift = self.drift + d
-        self.where = np.clip(self.where + self.R.T @ d, -5, 5)
+        d = self.R @ (np.clip(self.where + self.R.T @ np.array([right, up, -ahead]), -3.6, 3.6) - self.where)      # as far as there is anything to see
+        self.where = self.where + self.R.T @ d; self.drift = self.drift + self.Q.T @ d
 
     def setup(self):
         rows = _m["rows"]; rows = np.column_stack([rows, rng.random((len(rows), 4))])
@@ -403,7 +402,7 @@ class Watch:
         tilt, turn, dist, high, over = shot(self.t); over += self.over
         if self.want_apart is not None:
             a = smooth(0, 1, self.apart); tilt, turn, dist, high = tilt + 1.0 * a, turn + .45 * a, dist + 5.3 * a, high - .72 * a
-        idle = smooth(END - 2, END + 3, self.t) * (1 - self.free); turn += idle * .22 * np.sin(self.clock * .35); tilt += idle * .06 * np.sin(self.clock * .27)
+        idle = smooth(END - 2, END + 3, self.t) * (1 - self.free); turn += idle * .20 * np.sin(self.clock * .22); tilt += idle * .06 * np.sin(self.clock * .27)
         dist *= self.zoom * max(1, .80 * h / w)
         R = self.Q @ rx(-tilt) @ rz(turn * smooth(0, .5, tilt)) @ ry(turn * (1 - smooth(0, .5, tilt))) @ ry(over)
         self.R, self.dist = R, dist
@@ -422,7 +421,7 @@ class Watch:
             glColorMask(False, False, False, False); self.Pskin.use(uView=view, uProj=proj); glDrawElements(GL_TRIANGLES, self.tris, GL_UNSIGNED_INT, None); glColorMask(True, True, True, True)
         self.bind(3, self.shadow); glDepthMask(False); glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
         glBindVertexArray(self.vao)
-        self.P.use(**both, uTiles=2, uShadow=3, uLamp=lamp, uDrift=self.drift, uThrough=float(self.xray), uView=view, uProj=proj, uEye=eye, uKey=KEY, uClock=self.clock, uReach=dist * FOV * max(w / h, 1) * 1.18, uSoft=.65 * self.floating)
+        self.P.use(**both, uTiles=2, uShadow=3, uLamp=lamp, uDrift=self.drift, uRoom=self.Q, uThrough=float(self.xray), uView=view, uProj=proj, uEye=eye, uKey=KEY, uClock=self.clock, uReach=dist * FOV * max(w / h, 1) * 1.18, uSoft=.65 * self.floating)
         glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, self.count)
         glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glBindVertexArray(self.bare)
         def full(to, prog, src, **u):
