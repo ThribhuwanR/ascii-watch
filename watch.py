@@ -140,7 +140,7 @@ void main(){
   vec2 x = onscreen(W*al,v), y = onscreen(W*up,v); float lx = length(x)+1e-5, ly = length(y)+1e-5;
   x *= max(lx,.20)/lx; y *= max(ly,.20)/ly;                                          // edge-on, but never quite gone
   vec2 q2 = vec2(gl_VertexID&1, gl_VertexID>>1), e = vec2((q2.x*2.-1.)*min(d.x*.5+.12,1.7), mix(-.74,.70,q2.y));
-  v += normalize(-v)*.008 + vec3(x*e.x+y*e.y,0)*size;
+  v += normalize(-v)*.005 + vec3(x*e.x+y*e.y,0)*size;
   int tile = int(c.w+.5); vUv = (vec2(float(tile%9)*224.,float(tile/9)*96.)+vec2(112.+64.*e.x,46.-64.*e.y))/2048.;
   vCol = lit*1.18;
   gl_Position = max(lit.r,max(lit.g,lit.b)) < .008 ? vec4(2,2,2,1) : uProj*vec4(v,1);
@@ -376,7 +376,7 @@ class Watch:
                 out_ = {"stem": .34, "crown": .62, "winding pinion": .20, "sliding pinion": .06}[name]
                 at += [out_ * x + self.pull * {"stem": .045, "crown": .045, "sliding pinion": -.036}.get(name, 0), 0, GEAR["stem_z"]]
             elif name.startswith("strap"): at += [0, (1.55 if "top" in name else -1.55) * x, 0]
-            elif name.startswith("spring bar"): at += [0, (.25 if "top" in name else -.25) * x, -.09]
+            elif name.startswith("spring bar"): at += [0, (.25 if "top" in name else -.25) * x, -.075]
             out[i, :3, :3], out[i, :3, 3], out[i, 3, :2] = R, at, (p["start"], p["length"])
         return out
 

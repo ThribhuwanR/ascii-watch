@@ -23,6 +23,7 @@ GLYPHS = [(t, a) for p in PHRASES for t, a in p if t >= 0]
 SLIM = [(t, a) for t, a in GLYPHS if .3 < a < .66]
 rng = np.random.default_rng(1845)
 TAU, U = 2 * np.pi, .0492
+THIN = .48                                           # how slim the whole watch is: every height below is multiplied by this
 
 # what things are made of (watch.py knows how each one shines)
 GOLD, ROSE, PALE, DEEP, BRIGHT, STEEL, BLUE, RUBY, DARK, HANDS, LEATHER, THREAD, GLASS = range(13)
@@ -61,14 +62,14 @@ class Part:
     """One piece of the watch. start, length: when its letters come; lift: how far it floats when the watch is apart."""
     def __init__(self, name, start, length, lift, at=(0, 0), group="a"):
         self.name, self.start, self.length, self.lift, self.at, self.group = name, start, length, lift, np.array(at, float), group
-        self.id, self.rows, self.V, self.T, self.nv, self.back = len(PARTS), [], [], [], 0, False
+        self.id, self.rows, self.V, self.T, self.nv, self.back, self.zs, self.rs = len(PARTS), [], [], [], 0, False, THIN, 1.0
         PARTS.append(self)
 
     # --- raw letters and raw skin. p: x, y in mm, z in units
     def put(self, p, along, up, tw, em, stuff, order=None, lean=None):
         p = np.asarray(p, float); n = len(p)
         if not n: return
-        q = p.copy(); q[:, :2] *= U; f = lambda v: np.broadcast_to(np.asarray(v, float), (n,))
+        q = p.copy(); q[:, :2] *= U; q[:, 2] *= self.zs; f = lambda v: np.broadcast_to(np.asarray(v, float), (n,))
         o = sweep(p[:, 0], p[:, 1]) if order is None else f(order)
         self.rows.append(np.column_stack([f(self.id), q, unit(np.broadcast_to(along, (n, 3)).astype(float)), f(em * U), unit(np.broadcast_to(up, (n, 3)).astype(float)), tw[:, 0], tw[:, 1], o, f(stuff),
                                           rng.normal(0, .05, n) if lean is None else f(lean), rng.random((n, 4))]))
@@ -76,7 +77,7 @@ class Part:
     def hollow(self): self.rows[-1][:, 14] += .25        # a round, open piece: you see its far side through it, a little darker
 
     def skin(self, V, T):
-        V = np.asarray(V, float).copy(); V[:, :2] *= U
+        V = np.asarray(V, float).copy(); V[:, :2] *= U; V[:, 2] *= self.zs
         self.T.append(np.asarray(T, int) + self.nv); self.V.append(V); self.nv += len(V)
 
     # --- text along any path
@@ -137,7 +138,7 @@ class Part:
 
     def edge(self, shape, z0, z1, em, stuff, skin=True, order=None):
         """The side of a flat piece: letters stand on edge, facing out."""
-        n = max(1, int(round(abs(z1 - z0) / U / (em * .95))))
+        n = max(1, int(round(abs(z1 - z0) * self.zs / U / (em * .95))))
         for g in getattr(shape, "geoms", [shape]):
             if g.geom_type != "Polygon": continue
             for ring, hole in [(g.exterior, 0)] + [(i, 1) for i in g.interiors]:
@@ -171,7 +172,7 @@ class Part:
 
     def rod(self, r, z0, z1, em, stuff, order=.5, columns=None):
         """A round shaft along z: letters climb it, turned on their side."""
-        n = columns or max(3, int(round(TAU * r / (em * .9)))); L = abs(z1 - z0) / U
+        n = columns or max(3, int(round(TAU * r / (em * .9)))); L = abs(z1 - z0) * self.zs / U
         for k in range(n):
             a = (k + .5 * (k % 2)) * TAU / n; t = run(L, em); o = 0 * t[:, 0]
             self.put(np.column_stack([o + r * np.cos(a), o + r * np.sin(a), z0 + (z1 - z0) * t[:, 2] / L]), [0, 0, 1], [np.sin(a), -np.cos(a), 0], t, em, stuff, order); self.hollow()
@@ -187,7 +188,7 @@ class Part:
         i = np.arange(N) * 4; self.skin(V, np.vstack([np.stack([i, i + 1, i + 2], 1), np.stack([i, i + 2, i + 3], 1)]))
 
     def pinion(self, leaves, m, z0, z1, stuff=STEEL, em=.36):
-        r = m * leaves / 2; L = (z1 - z0) / U
+        r = m * leaves / 2; L = (z1 - z0) * self.zs / U
         for k in range(leaves):
             a = k * TAU / leaves; t = run(L, em); o = 0 * t[:, 0]
             self.put(np.column_stack([o + (r + .12) * np.cos(a), o + (r + .12) * np.sin(a), z0 + (z1 - z0) * t[:, 2] / L]), [0, 0, 1], [np.cos(a), np.sin(a), 0], t, em, stuff, .8, 0.0)
@@ -262,7 +263,7 @@ def build():
     b.face(arms, -.140, .40, GOLD); b.edge(ring(0, rb - .45), -.212, -.146, .40, GOLD); b.teeth(84, M_BARREL, -.146, GOLD)
     p = Part("mainspring", 1.0, 1.5, -3.8, BARREL)                                # a long blued ribbon, coiled on edge
     a = np.linspace(0, 8 * TAU, 1400); r = 1.7 + 4.9 * (a / a[-1]) ** .9
-    for z in (-.186, -.166): p.trace(np.stack([r * np.cos(a), r * np.sin(a)], 1), z, .42, BLUE, tilt=1.05, order=lambda w: w)
+    for z in (-.176,): p.trace(np.stack([r * np.cos(a), r * np.sin(a)], 1), z, .42, BLUE, tilt=1.05, order=lambda w: w)
     p = Part("barrel arbor", 1.7, .7, -4.2, BARREL); p.rod(.75, -.31, -.05, .34, STEEL); p.face(ring(0, .8), -.05, .3, STEEL); p.face(ring(.8, 1.6), -.176, .34, STEEL)
     p = Part("barrel cover", 2.0, 1.0, -4.6, BARREL); p.back = True
     p.face(unary_union([ring(rb - 1.5, rb - .55), ring(.85, 2.1)] + [bar(pol(1.9, 72 * k), pol(rb - 1.2, 72 * k), .8) for k in range(5)]), -.214, .38, PALE)
@@ -374,7 +375,7 @@ def build():
     # ---- keyless works: one crown, two jobs
     FX = lambda V: np.column_stack([V[:, 2], V[:, 0], V[:, 1]])
     def lathe(part, x0, x1, r, em, stuff, lengthways=False, order=.5):              # turned on the stem's axis, along x (r in mm)
-        L = x1 - x0; n = max(3, int(round(TAU * r / (em * .92)))) if lengthways else max(1, int(round(L / (em * .95))))
+        r *= part.rs; L = x1 - x0; n = max(3, int(round(TAU * r / (em * .92)))) if lengthways else max(1, int(round(L / (em * .95))))
         for k in range(n):
             if lengthways:
                 a_ = k * TAU / n; t = run(L, em); o = 0 * t[:, 0]; part.put(np.column_stack([x0 + t[:, 2], o + r * np.cos(a_), o + r * U * np.sin(a_)]), [1, 0, 0], [0, np.sin(a_), -np.cos(a_)], t, em, stuff, order); part.hollow()
@@ -382,18 +383,19 @@ def build():
                 t = run(TAU * r, em); a_ = t[:, 2] / r; o = 0 * a_
                 part.put(np.column_stack([o + x0 + (k + .5) * L / n, r * np.cos(a_), r * U * np.sin(a_)]), np.column_stack([o, -np.sin(a_), np.cos(a_)]), [1, 0, 0], t, em, stuff, order); part.hollow()
     def cap(part, x, r0, r1, em, stuff):
+        r0, r1 = r0 * part.rs, r1 * part.rs
         for r in np.arange(r1 - em * .5, max(r0, .1), -em * .93):
             t = run(TAU * r, em); a_ = t[:, 2] / r; o = 0 * a_
             part.put(np.column_stack([o + x, r * np.cos(a_), r * U * np.sin(a_)]), np.column_stack([o, -np.sin(a_), np.cos(a_)]), np.column_stack([o, np.cos(a_), np.sin(a_)]), t, em, stuff, .8)
     def cogs(part, x, r, N, em, stuff, lean=0.0):                                    # teeth on the end of a pinion, pointing along the stem
-        a_ = np.arange(N) * TAU / N; g_ = np.array([SLIM[i] for i in rng.integers(len(SLIM), size=N)], float); o = 0 * a_
+        r *= part.rs; a_ = np.arange(N) * TAU / N; g_ = np.array([SLIM[i] for i in rng.integers(len(SLIM), size=N)], float); o = 0 * a_
         part.put(np.column_stack([o + x, r * np.cos(a_), r * U * np.sin(a_)]), np.column_stack([o, -np.sin(a_), np.cos(a_)]), [1, 0, 0], g_, em, stuff, .9, lean)
-    p = Part("stem", 14.0, .9, .3, group="b"); lathe(p, 8.6, 12.4, .55, .34, STEEL, True); lathe(p, 12.4, 14.6, .7, .34, STEEL, True); lathe(p, 14.6, 15.4, .45, .30, STEEL); lathe(p, 15.4, 19.8, .75, .34, STEEL)
-    p = Part("winding pinion", 14.5, .8, .3, group="b"); lathe(p, 12.45, 13.6, 2.35, .36, STEEL); cap(p, 12.45, .7, 2.35, .34, STEEL); cap(p, 13.6, .7, 2.35, .34, STEEL)
+    p = Part("stem", 14.0, .9, .3, group="b"); p.zs, p.rs = 1.0, .62; lathe(p, 8.6, 12.4, .55, .34, STEEL, True); lathe(p, 12.4, 14.6, .7, .34, STEEL, True); lathe(p, 14.6, 15.4, .45, .30, STEEL); lathe(p, 15.4, 19.8, .75, .34, STEEL)
+    p = Part("winding pinion", 14.5, .8, .3, group="b"); p.zs, p.rs = 1.0, .62; lathe(p, 12.45, 13.6, 2.35, .36, STEEL); cap(p, 12.45, .7, 2.35, .34, STEEL); cap(p, 13.6, .7, 2.35, .34, STEEL)
     a_ = np.arange(22) * TAU / 22
-    for x_ in (12.8, 13.25): p.put(np.column_stack([0 * a_ + x_, 2.6 * np.cos(a_), 2.6 * U * np.sin(a_)]), [1, 0, 0], np.column_stack([0 * a_, np.cos(a_), np.sin(a_)]), np.array([SLIM[i] for i in rng.integers(len(SLIM), size=22)], float), .5, BRIGHT, .8, 0.0)
+    for x_ in (12.8, 13.25): p.put(np.column_stack([0 * a_ + x_, 1.62 * np.cos(a_), 1.62 * U * np.sin(a_)]), [1, 0, 0], np.column_stack([0 * a_, np.cos(a_), np.sin(a_)]), np.array([SLIM[i] for i in rng.integers(len(SLIM), size=22)], float), .5, BRIGHT, .8, 0.0)
     cogs(p, 12.3, 1.5, 14, .42, BRIGHT, .35)
-    p = Part("sliding pinion", 14.9, .8, .3, group="b"); lathe(p, 11.3, 12.0, 1.75, .34, STEEL); lathe(p, 10.8, 11.3, 1.05, .30, STEEL); lathe(p, 10.2, 10.8, 1.95, .34, STEEL); cap(p, 10.2, .6, 1.95, .32, STEEL); cap(p, 12.0, .6, 1.75, .32, STEEL)
+    p = Part("sliding pinion", 14.9, .8, .3, group="b"); p.zs, p.rs = 1.0, .62; lathe(p, 11.3, 12.0, 1.75, .34, STEEL); lathe(p, 10.8, 11.3, 1.05, .30, STEEL); lathe(p, 10.2, 10.8, 1.95, .34, STEEL); cap(p, 10.2, .6, 1.95, .32, STEEL); cap(p, 12.0, .6, 1.75, .32, STEEL)
     cogs(p, 12.1, 1.5, 14, .42, BRIGHT, .35); cogs(p, 10.05, 1.95, 16, .46, BRIGHT)
     p = Part("setting wheel", 15.2, .7, .75, SETTING, "b"); p.teeth(15, M_MOTION, .014, STEEL); p.face(ring(.4, M_MOTION * 7.5 - .22), .014, .30, STEEL); screw("setting wheel screw", SETTING, .018, 16.0, 1.4, 1, .42, .03, group="b")
     L_ = np.array([15.0, 3.6]); p = Part("setting lever", 15.0, .9, .8, L_, "b"); q_ = lambda *v: [np.subtract(x_, L_) for x_ in v]
@@ -412,16 +414,16 @@ def build():
     r_ = M_MOTION * 20; p = Part("hour wheel", 16.2, 1.0, 1.9, C, "b"); p.face(unary_union([ring(r_ - 1.3, r_ - .2), ring(.9, 1.6), *[bar(pol(1.2, 60 * k), pol(r_ - .5, 60 * k), .6) for k in range(6)]]), .050, .34, BRIGHT); p.teeth(40, M_MOTION, .050, BRIGHT); p.rod(1.0, .050, .098, .30, GOLD)
 
     # ---- dial and hands
-    d_in, d_out = 13.7, 18.2
+    d_in, d_out = 13.9, 18.65
     p = Part("dial", 16.8, 1.7, 2.8, group="b"); full = ring(d_in, d_out)
-    marks = [LineString([pol(14.55, 90 - 30 * h + e_), pol(16.75, 90 - 30 * h + e_)]).buffer(.36, cap_style="flat") for h in range(12) for e_ in ((-1.5, 1.5) if h == 0 else (0,))]
+    marks = [LineString([pol(14.75, 90 - 30 * h + e_), pol(17.05, 90 - 30 * h + e_)]).buffer(.36, cap_style="flat") for h in range(12) for e_ in ((-1.5, 1.5) if h == 0 else (0,))]
     p.face(full.difference(unary_union(marks).buffer(.03)), .080, .33, PALE, skin=False, margin=.05); p.flat(full, .076); p.edge(full, .062, .078, .33, GOLD, skin=False)
     for h in range(12):
         for e_ in ((-1.5, 1.5) if h == 0 else (0,)):                                  # applied markers: a slim gold bar, its letters running outward
             a_ = 90 - 30 * h + e_; c_ = pol(1, a_); g_ = np.array([-c_[1], c_[0]])
-            for o in (-.24, .0, .24): p.trace(np.array([c_ * 14.5 + g_ * o, c_ * 16.8 + g_ * o]), .092, .31, BRIGHT, order=h / 12)
+            for o in (-.24, .0, .24): p.trace(np.array([c_ * 14.7 + g_ * o, c_ * 17.1 + g_ * o]), .092, .31, BRIGHT, order=h / 12)
     for k in range(60):                                                              # the minute track: one small letter a minute
-        c_ = pol(1, 90 - 6 * k); t = np.array([SLIM[rng.integers(len(SLIM))]], float); p.put([[*(c_ * 17.55), .086]], [[c_[1], -c_[0], 0]], [[*c_, 0]], t, .52, GOLD, k / 60, 0.0)
+        c_ = pol(1, 90 - 6 * k); t = np.array([SLIM[rng.integers(len(SLIM))]], float); p.put([[*(c_ * 17.95), .086]], [[c_[1], -c_[0], 0]], [[*c_, 0]], t, .52, GOLD, k / 60, 0.0)
     p = Part("small dial", 17.6, 1.0, 2.8, F, "b"); p.face(ring(2.55, 3.55), .080, .28, PALE); p.face(ring(3.58, 3.95), .083, .34, GOLD, margin=.02); p.face(box(-.7, -5.2, .7, -3.8), .079, .34, PALE, "lines")
     for k in range(12): c_ = pol(1, 30 * k); p.put([[*(c_ * 3.05), .084]], [[c_[1], -c_[0], 0]], [[*c_, 0]], np.array([SLIM[5]], float), .5, DARK, k / 12, 0.0)
 
@@ -441,12 +443,16 @@ def build():
     # ---- the case
     zb, zt = -.345, .085; mid_ = Point(0, 0).buffer(19.55, 128); p = Part("case", 17.2, 2.2, -8.3, group="c")
     p.edge(mid_, zb, zt, .44, GOLD); p.edge(Point(0, 0).buffer(18.75, 96), zb + .02, zt - .01, .60, DEEP); p.face(ring(18.8, 19.5), zt, .50, BRIGHT, skin=False)
+    def tuck(xy, z):                                                                 # the flank curves in towards the wrist, which is what makes a case look thin
+        f_ = 1 - 1.35 / 19.55 * np.clip((zt * THIN - z) / ((zt - zb) * THIN), 0, 1)[:, None] ** 2; return xy * f_
+    for w in p.rows: w[:, 1:3] = tuck(w[:, 1:3], w[:, 3])
+    for v in p.V: v[:, :2] = tuck(v[:, :2], v[:, 2])
     for sx in (-1, 1):
         for sy in (-1, 1):                                                           # four lugs, sloping down towards the wrist
-            prof = lambda y: zt - .03 - .85 * np.maximum(0, (y - 19.0) * U) ** 2 * 2.2
-            y = np.linspace(17.6, 25.2, 16); hw = 1.15 - .25 * (y - 17.6) / 7.6; X = sx * 8.35
-            for o in np.arange(-.9, .95, .45):
-                for dz_, st, tl in ((0, GOLD if abs(o) < .8 else BRIGHT, 0), (-.10, DEEP, 0)):
+            prof = lambda y: zt - .03 - .85 * np.maximum(0, (y - 19.0) * U) ** 2 * 2.6
+            y = np.linspace(17.6, 25.2, 16); hw = .88 - .20 * (y - 17.6) / 7.6; X = sx * 8.35
+            for o in np.arange(-.66, .70, .44):
+                for dz_, st, tl in ((0, GOLD if abs(o) < .6 else BRIGHT, 0), (-.10, DEEP, 0)):
                     t = run(7.2, .50); yy = 17.8 + t[:, 2]; ok = np.abs(o) < np.interp(yy, y, hw); t, yy = t[ok], yy[ok]; sl = (prof(yy + .1) - prof(yy)) / (.1 * U)
                     p.put(np.column_stack([0 * yy + X + o, sy * yy, prof(yy) + dz_]), np.column_stack([0 * yy, 0 * yy + sy, sl]), [-1, 0, 0], t, .50, st, .5)
             for e_ in (-1, 1):
@@ -454,29 +460,29 @@ def build():
             V = np.concatenate([np.column_stack([X + e_ * hw * .96, sy * y, prof(y) + q_]) for e_, q_ in ((-1, -.004), (1, -.004), (1, -.10), (-1, -.10))]); i = np.arange(15); tr = []
             for a_, b_ in ((0, 1), (1, 2), (2, 3), (3, 0)): a_, b_ = a_ * 16, b_ * 16; tr += [np.stack([i + a_, i + a_ + 1, i + b_], 1), np.stack([i + a_ + 1, i + b_ + 1, i + b_], 1)]
             p.skin(V, np.vstack(tr))
-    p = Part("crown", 18.2, .9, .3, group="c"); lathe(p, 20.2, 22.6, 2.9, .46, GOLD, True)
-    a_ = np.arange(30) * TAU / 30                                                     # fluted
-    for x_ in (20.6, 21.15, 21.7, 22.25): p.put(np.column_stack([0 * a_ + x_, 3.08 * np.cos(a_), 3.08 * U * np.sin(a_)]), [1, 0, 0], np.column_stack([0 * a_, np.cos(a_), np.sin(a_)]), np.array([SLIM[i] for i in rng.integers(len(SLIM), size=30)], float), .58, BRIGHT, .7, 0.0)
+    p = Part("crown", 18.2, .9, .3, group="c"); p.zs, p.rs = 1.0, .66; lathe(p, 20.2, 22.6, 2.9, .46, GOLD, True)
+    a_ = np.arange(24) * TAU / 24                                                     # fluted
+    for x_ in (20.6, 21.15, 21.7, 22.25): p.put(np.column_stack([0 * a_ + x_, 2.03 * np.cos(a_), 2.03 * U * np.sin(a_)]), [1, 0, 0], np.column_stack([0 * a_, np.cos(a_), np.sin(a_)]), np.array([SLIM[i] for i in rng.integers(len(SLIM), size=24)], float), .54, BRIGHT, .7, 0.0)
     cap(p, 22.65, 0, 2.85, .44, GOLD); cap(p, 20.2, .8, 2.85, .5, DEEP); lathe(p, 19.4, 20.2, 1.5, .4, GOLD)
     for k in range(2): 
         q_ = np.array([16.9 * np.cos(2.6 + 3.6 * k), 16.9 * np.sin(2.6 + 3.6 * k)]); p = Part(f"case clamp {k}", 13.0, .6, -6.6); p.slab(blob((*q_, 1.0), (*(q_ * 1.06), 1.0)), -.302, -.290, .30, STEEL); screw(f"clamp screw {k}", q_, -.304, 13.4, -7.6, r=.65)
     p = Part("bezel", 18.8, 1.7, 5.3, group="c")
-    for k in range(15):                                                              # a rounded ring: letters turn all the way over it
-        f_ = np.pi * 1.06 * k / 14 - .1; R_ = 19.15 + 1.15 * np.cos(f_); z_ = .088 + 1.5 * U * np.sin(f_); a_ = -np.linspace(0, TAU, 400) + rng.random() * 6; n0 = len(p.rows)
-        p.trace(R_ * np.stack([np.cos(a_), np.sin(a_)], 1), z_, .38, PALE if k in (4, 10) else GOLD, tilt=0)
+    for k in range(9):                                                              # a rounded ring: letters turn all the way over it
+        f_ = np.pi * 1.06 * k / 8 - .1; R_ = 19.32 + .72 * np.cos(f_); z_ = .088 + 1.25 * U * np.sin(f_); a_ = -np.linspace(0, TAU, 400) + rng.random() * 6; n0 = len(p.rows)
+        p.trace(R_ * np.stack([np.cos(a_), np.sin(a_)], 1), z_, .38, PALE if k == 6 else GOLD, tilt=0)
         for r in p.rows[n0:]: c_, s_ = r[:, 1] / np.hypot(r[:, 1], r[:, 2]), r[:, 2] / np.hypot(r[:, 1], r[:, 2]); r[:, 8:11] = np.column_stack([c_ * np.sin(f_), s_ * np.sin(f_), 0 * c_ - np.cos(f_)])
-    a_ = np.linspace(0, TAU, 129); fs = np.linspace(-.1, np.pi, 9); V = np.concatenate([np.column_stack([(19.15 + 1.08 * np.cos(f_)) * np.cos(a_), (19.15 + 1.08 * np.cos(f_)) * np.sin(a_), 0 * a_ + .088 + 1.4 * U * np.sin(f_)]) for f_ in fs])
+    a_ = np.linspace(0, TAU, 129); fs = np.linspace(-.1, np.pi, 9); V = np.concatenate([np.column_stack([(19.32 + .66 * np.cos(f_)) * np.cos(a_), (19.32 + .66 * np.cos(f_)) * np.sin(a_), 0 * a_ + .088 + 1.15 * U * np.sin(f_)]) for f_ in fs])
     i, j = (g_.ravel() for g_ in np.meshgrid(np.arange(8), np.arange(128), indexing="ij")); o = i * 129 + j; p.skin(V, np.vstack([np.stack([o, o + 1, o + 129], 1), np.stack([o + 1, o + 130, o + 129], 1)]))
-    p = Part("crystal", 19.8, .9, 6.1, group="c"); p.trace(18.05 * np.stack([np.cos(-a_), np.sin(-a_)], 1), .150, .36, GLASS, tilt=.7)
+    p = Part("crystal", 19.8, .9, 6.1, group="c"); p.trace(18.55 * np.stack([np.cos(-a_), np.sin(-a_)], 1), .150, .36, GLASS, tilt=.7)
     for r, a0, a1 in ((15.4, 112, 158), (14.6, 118, 150), (15.4, 292, 322)): k = np.radians(np.linspace(a1, a0, 40)); p.trace(r * np.stack([np.cos(k), np.sin(k)], 1), .158, .34, GLASS)
-    p = Part("caseback", 19.4, 1.4, -10.2, group="c"); p.slab(ring(16.6, 19.5), -.372, -.350, .50, GOLD, "round", "back")
-    for k in range(6): screw(f"caseback screw {k}", pol(18.1, 30 + 60 * k), -.374, 20.0 + .08 * k, -11.0, r=.7, stuff=STEEL, group="c")
-    p = Part("caseback glass", 19.9, .8, -10.7, group="c"); p.trace(16.4 * np.stack([np.cos(-a_), np.sin(-a_)], 1), -.368, .36, GLASS, tilt=-.7)
+    p = Part("caseback", 19.4, 1.4, -10.2, group="c"); p.slab(ring(16.3, 18.25), -.372, -.350, .50, GOLD, "round", "back")
+    for k in range(6): screw(f"caseback screw {k}", pol(17.35, 30 + 60 * k), -.374, 20.0 + .08 * k, -11.0, r=.7, stuff=STEEL, group="c")
+    p = Part("caseback glass", 19.9, .8, -10.7, group="c"); p.trace(16.1 * np.stack([np.cos(-a_), np.sin(-a_)], 1), -.368, .36, GLASS, tilt=-.7)
 
     # ---- strap: dark leather, gold thread, gold buckle
     for name, sg in (("strap top", 1), ("strap bottom", -1)):
-        p = Part(name, 22.0, 1.7, -3.0, group="c"); wide = lambda y: 7.0 - 1.0 * np.clip((y - 20) / 26, 0, 1)
-        zc = lambda y: -.055 - .34 * np.maximum(0, (y - 20.6) * U) ** 2 + .045 * np.exp(-((y - 23.4) / 2.2) ** 2)
+        p = Part(name, 22.0, 1.7, -3.0, group="c"); p.zs = 1.0; wide = lambda y: 7.0 - 1.0 * np.clip((y - 20) / 26, 0, 1)
+        zc = lambda y: -.050 - .34 * np.maximum(0, (y - 20.6) * U) ** 2 + .022 * np.exp(-((y - 23.4) / 2.2) ** 2)
         for y in np.arange(20.6, 56, .43):
             w_ = wide(y); t = run(2 * w_, .45); x_ = t[:, 2] - w_; gone = np.clip((y - 40) / 15, 0, 1) ** 1.3; k_ = rng.random(len(t)) > gone; t, x_ = t[k_], x_[k_]
             if not len(t): continue
@@ -487,7 +493,7 @@ def build():
             p.put(np.column_stack([e_ * (wide(y) - .95), sg * y, zc(y) + .010]), [.75, .66, 0], [-.66, .75, 0], t, .62, THREAD, (y - 20) / 36)
         y = np.linspace(19.9, 43, 28); w_ = wide(y); i = np.arange(27)
         p.skin(np.concatenate([np.column_stack([-w_, sg * y, zc(y) - .004]), np.column_stack([w_, sg * y, zc(y) - .004])]), np.vstack([np.stack([i, i + 1, i + 28], 1), np.stack([i + 1, i + 29, i + 28], 1)]))
-        bar_ = Part(f"spring bar {'top' if sg > 0 else 'bottom'}", 21.6, .6, -8.3, group="c"); lathe(bar_, -7.3, 7.3, .5, .36, GOLD, True); bar_.at = np.array([0, sg * 22.9])
+        bar_ = Part(f"spring bar {'top' if sg > 0 else 'bottom'}", 21.6, .6, -8.3, group="c"); bar_.zs, bar_.rs = 1.0, .8; lathe(bar_, -7.3, 7.3, .5, .36, GOLD, True); bar_.at = np.array([0, sg * 22.9])
     return PARTS
 
 
@@ -500,7 +506,7 @@ if __name__ == "__main__":
     V, Tr = np.concatenate(V).astype(np.float32), np.concatenate(Tr).astype(np.uint32)
     meta = [dict(name=p.name, start=p.start, length=p.length, lift=p.lift, at=[float(x) * U for x in p.at], group=p.group) for p in PARTS]
     line = float(np.radians(LINE)); al = lambda a, b: float(np.arctan2(*(b - a)[::-1]))
-    gear = dict(line=line, fourth_escape=al(F, E), third_fourth=al(T, F), centre_third=al(C, T), barrel_centre=al(BARREL, C), cannon_minute=al(C, MINUTE), minute_hour=al(MINUTE, C), minute_setting=al(MINUTE, SETTING), crown_ratchet=al(CROWNWHEEL, BARREL), stem_z=STEM_Z)
+    gear = dict(line=line, fourth_escape=al(F, E), third_fourth=al(T, F), centre_third=al(C, T), barrel_centre=al(BARREL, C), cannon_minute=al(C, MINUTE), minute_hour=al(MINUTE, C), minute_setting=al(MINUTE, SETTING), crown_ratchet=al(CROWNWHEEL, BARREL), stem_z=STEM_Z * THIN)
     np.savez_compressed(HERE / "movement.npz", rows=rows[:, :16].astype(np.float32), V=V, T=Tr, meta=json.dumps(meta), gear=json.dumps(gear))
     print("parts", len(PARTS), "letters", len(rows), "triangles", len(Tr), "MB", round((HERE / "movement.npz").stat().st_size / 1e6, 2))
     from collections import Counter
