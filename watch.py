@@ -1,8 +1,11 @@
-"""A mechanical watch made of the word "time" in 26 languages. Nothing but letters, drawn live, and it runs.
+"""A hand-wound mechanical watch, every part of it made of letters: the word "time" in 26 languages. It runs, and tells your time.
 
-    drag            turn it                  space   take it apart / put it back
-    scroll          zoom                     R       build it again
-    F               full screen              Esc     quit
+    drag     turn it                     space   take it apart / put it back (during the build: skip to the end)
+    scroll   zoom   (right-drag: move)   W       wind it: crown, winding pinion, crown wheel, ratchet, click
+    S        slow motion, to watch       B       look at the back / the front
+             the escapement work         R       build it again        F  full screen        Esc  quit
+
+The design lives in movement.py. This file only runs it.
 """
 import ctypes, json, sys, time
 from pathlib import Path
@@ -13,9 +16,11 @@ OpenGL.ERROR_CHECKING = "--check" in sys.argv
 from OpenGL.GL import *
 from OpenGL.GL import shaders
 
-_npz = np.load(Path(__file__).parent / "letters.npz")
-SHEET, PHRASES, DIGITS = _npz["sheet"], json.loads(str(_npz["phrases"])), _npz["digits"]
+HERE = Path(__file__).parent
+_npz, _m = np.load(HERE / "letters.npz"), np.load(HERE / "movement.npz")
+SHEET, PHRASES = _npz["sheet"], json.loads(str(_npz["phrases"]))
 GLYPHS = [(t, a) for p in PHRASES for t, a in p if t >= 0]
+PARTS, GEAR = json.loads(str(_m["meta"])), json.loads(str(_m["gear"]))
 rng = np.random.default_rng(1010)
 TAU = 2 * np.pi
 
@@ -33,262 +38,25 @@ def unit(v):
     return v / (np.linalg.norm(v, axis=-1, keepdims=True) + 1e-9)
 
 
-# ------------------------------------------------------------ materials
-
-BRASS, PLATE, STEEL, ROSE, DIAL, BLUE, STRAP, RUBY, GILT, STITCH, HAND = range(11)
-#            colour               how metallic, how tight the shine
-STUFF = [((1.00, .70, .26), .95, 26), ((.27, .17, .10), .50, 12), ((.92, .94, 1.0), 1.0, 34), ((1.00, .55, .30), 1.0, 30), ((.50, .51, .56), .42, 14),
-         ((.34, .62, 1.0), 1.1, 30), ((.17, .25, .47), .22, 5), ((1.0, .12, .22), 1.2, 40), ((1.00, .78, .36), 1.1, 24), ((.62, .70, .92), .2, 8), ((1.30, 1.30, 1.26), 1.2, 16)]
-
-
-# ------------------------------------------------------------ building with letters
-
-class Part:
-    """A rigid piece of the watch: its letters, and an invisible skin that hides what is behind it."""
-    all = []
-
-    def __init__(self, name, start, length, lift, at=(0, 0)):
-        self.name, self.start, self.length, self.lift, self.at = name, start, length, lift, np.array([*at, 0.])
-        self.id, self.rows, self.V, self.T = len(Part.all), [], [], []
-        Part.all.append(self)
-
-    def put(self, p, along, up, tile, width, em, stuff, order, lean=None):
-        """Letters at p. order (0..1) says when in the part's turn each one arrives."""
-        n = len(p)
-        if not n: return
-        full = lambda v: np.broadcast_to(v, (n,)).astype(float)
-        lean = rng.normal(0, .05, n) if lean is None else full(lean)
-        self.rows.append(np.column_stack([full(self.id), p, along, full(em), up, full(tile), full(width), full(order), full(stuff), lean, rng.random((n, 4))]))
-
-    def skin(self, V, T):
-        self.T.append(np.asarray(T) + sum(map(len, self.V))); self.V.append(np.asarray(V, float))
-
-    # --- shapes
-
-    def disc(self, stuff, em, radii, z, keep=None, face=1):
-        """Text running round in circles, read clockwise."""
-        for r in radii:
-            t = np.array(list(run(TAU * r, em)))
-            a = np.pi / 2 - t[:, 2] / r - rng.random() * TAU
-            if keep is not None:
-                ok = keep(r, a); t, a = t[ok], a[ok]
-            c, s = np.cos(a), np.sin(a); o = 0 * a
-            self.put(np.stack([r * c, r * s, o + z], 1), np.stack([s, -c, o], 1) * face, np.stack([c, s, o], 1), t[:, 0], t[:, 1], em, stuff, sweep(a))
-
-    def disc_skin(self, r0, r1, z, keep=None, na=96, nr=6):
-        A, R = np.meshgrid(np.linspace(0, TAU, na + 1), np.linspace(r0, r1, nr + 1))
-        V = np.stack([R * np.cos(A), R * np.sin(A), 0 * A + z], -1).reshape(-1, 3)
-        i, j = np.meshgrid(np.arange(nr), np.arange(na), indexing="ij"); i, j = i.ravel(), j.ravel()
-        if keep is not None:
-            ok = keep((r0 + (i + .5) * (r1 - r0) / nr), (j + .5) * TAU / na); i, j = i[ok], j[ok]
-        a = i * (na + 1) + j
-        self.skin(V, np.concatenate([np.stack([a, a + 1, a + na + 1], 1), np.stack([a + 1, a + na + 2, a + na + 1], 1)]))
-
-    def wall(self, stuff, em, r, z0, z1, keep=None, skin=True, frame=np.eye(3), at=(0, 0, 0)):
-        n = max(1, int(round((z1 - z0) / (em * .96))))
-        for z in z0 + (np.arange(n) + .5) * (z1 - z0) / n:
-            t = np.array(list(run(TAU * r, em))); a = t[:, 2] / r + rng.random() * TAU
-            c, s, o = np.cos(a), np.sin(a), 0 * a
-            if keep is not None:
-                ok = keep(z, a); t, a, c, s, o = t[ok], a[ok], c[ok], s[ok], o[ok]
-            self.put(np.stack([r * c, r * s, o + z], 1) @ frame.T + at, np.stack([-s, c, o], 1) @ frame.T, np.stack([o, o, o + 1], 1) @ frame.T, t[:, 0], t[:, 1], em, stuff, sweep(a))
-        if skin:
-            a = np.linspace(0, TAU, 97); q = r - .004
-            V = np.concatenate([np.stack([q * np.cos(a), q * np.sin(a), 0 * a + z], 1) for z in (z0, z1)]) @ frame.T + at
-            i = np.arange(96); self.skin(V, np.concatenate([np.stack([i, i + 1, i + 97], 1), np.stack([i + 1, i + 98, i + 97], 1)]))
-
-    def torus(self, stuff, em, R, r, z, squash=1.0):
-        n = int(TAU * r / (em * .97))
-        for k in range(n):
-            f = (k + .5) * TAU / n; q = R + r * np.cos(f)
-            t = np.array(list(run(TAU * q, em))); a = np.pi / 2 - t[:, 2] / q - rng.random() * TAU
-            c, s, o = np.cos(a), np.sin(a), 0 * a
-            nrm = np.stack([np.cos(f) * c, np.cos(f) * s, o + np.sin(f)], 1); al = np.stack([s, -c, o], 1)
-            self.put(np.stack([q * c, q * s, o + z + r * squash * np.sin(f)], 1), al, np.cross(nrm, al), t[:, 0], t[:, 1], em, stuff, sweep(a))
-        A, B = np.meshgrid(np.linspace(0, TAU, 129), np.linspace(0, TAU, 13)); q = R + (r - .006) * np.cos(B)
-        V = np.stack([q * np.cos(A), q * np.sin(A), z + (r - .006) * squash * np.sin(B)], -1).reshape(-1, 3)
-        i, j = (g.ravel() for g in np.meshgrid(np.arange(12), np.arange(128), indexing="ij")); a = i * 129 + j
-        self.skin(V, np.concatenate([np.stack([a, a + 1, a + 129], 1), np.stack([a + 1, a + 130, a + 129], 1)]))
-
-    def blade(self, stuff, em, y0, y1, half, z, angle=0.0, skin=True):
-        """A hand, a spoke, a lug: lines of text running along a tapering bar. angle turns it clockwise from 12."""
-        c, s = np.cos(-angle), np.sin(-angle); M = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
-        w = max(half(y) for y in np.linspace(y0, y1, 9)); n = max(1, int(round(2 * w / (em * .94))))
-        zf = z if callable(z) else (lambda y: z + 0 * y)
-        for x in (np.arange(n) + .5) * 2 * w / n - w:
-            t = np.array(list(run(y1 - y0, em))); y = y0 + t[:, 2]
-            ok = np.array([abs(x) < half(v) for v in y]); t, y = t[ok], y[ok]
-            if not len(y): continue
-            o = 0 * y; dz = (zf(y + .01) - zf(y)) / .01; al = unit(np.stack([o, o + 1, dz], 1))
-            self.put(np.stack([o + x, y, zf(y)], 1) @ M.T, al @ M.T, np.stack([o - 1, o, o], 1) @ M.T, t[:, 0], t[:, 1], em, stuff, (y - y0) / (y1 - y0))
-        if skin:
-            y = np.linspace(y0, y1, 13); h = np.array([half(v) for v in y])
-            V = np.concatenate([np.stack([-h, y, zf(y) - .003], 1), np.stack([h, y, zf(y) - .003], 1)]) @ M.T
-            i = np.arange(12); self.skin(V, np.concatenate([np.stack([i, i + 1, i + 13], 1), np.stack([i + 1, i + 14, i + 13], 1)]))
-
-    def glyph(self, stuff, em, p, tile, width, order=.5, up=(0, 1, 0), along=(1, 0, 0)):
-        self.put(np.array([p], float), np.array([along], float), np.array([up], float), tile, width, em, stuff, order, 0.0)
-
-
-def sweep(a):
-    """Clockwise from 12, the way everything on a watch is drawn."""
-    return ((np.pi / 2 - a) % TAU) / TAU
-
-
-def run(length, em):
-    """Words end to end, spaced to fill a line exactly. (tile, width, where)"""
-    size = lambda p: sum(a for _, a in p) * em
-    gap, line, left = .32 * em, [], length
-    while True:
-        p = PHRASES[rng.integers(len(PHRASES))]
-        if size(p) + gap > left:
-            fits = [q for q in PHRASES if size(q) + gap <= left]
-            if not fits: break
-            p = fits[rng.integers(len(fits))]
-        line.append(p); left -= size(p) + gap
-    if not line:
-        t, a = GLYPHS[rng.integers(len(GLYPHS))]
-        yield t, a, length / 2
-        return
-    gap += left / len(line); x = gap / 2
-    for p in line:
-        for t, a in p:
-            yield t, a, x + a * em / 2
-            x += a * em
-        x += gap
-
-
-# ------------------------------------------------------------ the movement: a real going train
-
-M = .038                                    # tooth size, shared by every wheel, so they mesh
-
-
-class Wheel:
-    def __init__(self, name, teeth, at, z, start, lift, drives=None, stuff=BRASS, spokes=5, pinion=8, pz=None):
-        self.N, self.z, self.pinion = teeth, z, pinion
-        self.part = p = Part(name, start, 1.25, lift, at)
-        r, em = M * teeth / 2, .0190
-        root, tip, inner, hub = r - 1.1 * M, r + .95 * M, r - 1.1 * M - .066, .070
-        def solid(q, a):
-            q, a = np.broadcast_arrays(np.asarray(q, float), a)
-            arm = np.abs((a * spokes / TAU + .5) % 1 - .5) * TAU / spokes * q < .027
-            tooth = np.abs((a * teeth / TAU + .5) % 1 - .5) < .285 - .115 * (q - root) / (tip - root)
-            return (q < hub) | ((q >= inner) & (q <= root)) | ((q > hub) & (q < inner) & arm) | ((q > root) & (q <= tip) & tooth)
-        p.disc(stuff, em, np.arange(tip - em * .42, .02, -em * .93), z, solid); p.disc_skin(0, tip, z - .004, solid, teeth * 12, 30)
-        p.wall(stuff, .022, root, z - .050, z - .006, skin=False)
-        if pinion:                          # the small steel wheel on the same shaft, driven by the wheel before
-            pr = M * pinion / 2; pz = z - .06 if pz is None else pz
-            ptooth = lambda q, a: (q < pr - .02) | (np.abs((a * pinion / TAU + .5) % 1 - .5) < .27)
-            p.disc(STEEL, .019, np.arange(pr + .022, .03, -.0178), pz, ptooth)
-            p.disc_skin(0, pr + .03, pz - .004, ptooth, pinion * 12, 8)
-        p.disc(STEEL, .020, (.050, .031), z + .006); p.disc_skin(0, .058, z + .003, None, 24, 1)
-        p.disc(RUBY, .020, (.013,), z + .010)
-        self.at, self.phase = np.array(at, float), 0.0
-
-
-def polar(d, deg):
-    a = np.radians(deg); return np.array([d * np.cos(a), d * np.sin(a)])
-
-
-gap = lambda big, small: M * (big + small) / 2
-P_CENTRE = np.zeros(2)
-P_BARREL = polar(gap(18, 8), 137)
-P_THIRD = polar(gap(18, 8), -56)
-P_FOURTH = P_THIRD + polar(gap(16, 8), 197)
-P_ESCAPE = P_FOURTH + polar(gap(15, 8), 157)
-P_BALANCE = np.array([.415, .385])
-
-
-def build():
-    plate = Part("plate", 5.2, 1.6, -1.12)
-    plate.disc(PLATE, .032, np.arange(.915, .04, -.0305), -.30); plate.disc_skin(0, .93, -.304)
-    for a, b in ((P_BARREL, .05), (P_THIRD, .04), (P_FOURTH, .04), (P_ESCAPE, .035), (P_BALANCE, .05)):
-        for q in np.arange(b + .02, .02, -.02):
-            t = np.array(list(run(TAU * q, .021))); an = t[:, 2] / q
-            plate.put(np.stack([a[0] + q * np.cos(an), a[1] + q * np.sin(an), 0 * an - .296], 1), np.stack([np.sin(an), -np.cos(an), 0 * an], 1), np.stack([np.cos(an), np.sin(an), 0 * an], 1), t[:, 0], t[:, 1], .021, GILT, .9)
-
-    W = dict(
-        barrel=Wheel("barrel", 18, P_BARREL, -.21, .2, -.78, spokes=6, pinion=0),
-        centre=Wheel("centre", 18, P_CENTRE, -.145, 1.1, -.46),
-        third=Wheel("third", 16, P_THIRD, -.085, 2.0, -.16),
-        fourth=Wheel("fourth", 15, P_FOURTH, -.025, 2.9, .12),
-        escape=Wheel("escape", 12, P_ESCAPE, -.085, 3.7, .12, stuff=STEEL, spokes=4, pz=-.025))
-
-    bal = Part("balance", 4.6, 1.0, .40, P_BALANCE)
-    rim = lambda q, a: (np.asarray(q) > .205) | (np.asarray(q) < .035) | (np.abs(np.asarray(q) * np.sin(a)) < .017)
-    bal.disc(GILT, .025, np.arange(.248, .02, -.0235), .0, rim); bal.disc_skin(0, .26, -.004, rim, 72, 16); bal.wall(GILT, .025, .262, -.03, .02, skin=False)
-    for k in range(10):
-        a = (k + .5) * TAU / 10; t, w = GLYPHS[rng.integers(len(GLYPHS))]
-        bal.glyph(STEEL, .036 if w < 1 else .036 / w, (.278 * np.cos(a), .278 * np.sin(a), -.005), t, w, .8, (np.cos(a), np.sin(a), 0), (np.sin(a), -np.cos(a), 0))
-    spring = Part("spring", 5.1, 1.2, .52, P_BALANCE)
-    a = np.linspace(0, 5 * TAU, 900); r = .035 + .150 * a / a[-1]; L = np.concatenate([[0], np.cumsum(np.hypot(np.diff(r * np.cos(a)), np.diff(r * np.sin(a))))])
-    t = np.array(list(run(L[-1], .021))); an = np.interp(t[:, 2], L, a); q = np.interp(t[:, 2], L, r); c, s, o = np.cos(an), np.sin(an), 0 * an
-    spring.put(np.stack([q * c, q * s, o + .035], 1), np.stack([s, -c, o], 1), np.stack([c, s, o], 1), t[:, 0], t[:, 1], .021, BLUE, an / an.max())
-    spring.disc(STEEL, .020, (.022,), .04); spring.glyph(RUBY, .034, (0, 0, .045), *GLYPHS[3])
-
-    case = Part("case", 6.0, 1.7, -1.12)
-    case.wall(ROSE, .0290, .955, -.30, .075)
-    lug = lambda y: .058 - .012 * (y - .86) / .36
-    for sx in (-1, 1):
-        for sy in (0, np.pi):
-            for z0, st in ((.055, ROSE), (-.05, ROSE)):
-                side = Part.blade; M_ = np.array([sx * .405, 0, 0])
-                n0 = len(case.rows); v0 = len(case.V)
-                case.blade(st, .0255, .86, 1.24, lug, lambda y, z0=z0: z0 - .9 * np.maximum(0, y - .95) ** 2, sy)
-                for r_ in case.rows[n0:]: r_[:, 1:4] += M_
-                for k in range(v0, len(case.V)): case.V[k] = case.V[k] + M_
-    crown = Part("crown", 9.6, .8, -1.12)
-    F = np.array([[0, 0, 1.], [1, 0, 0], [0, 1, 0]])          # its axis lies along x
-    crown.wall(ROSE, .030, .072, .985, 1.10, frame=F); crown.wall(STEEL, .024, .034, .955, .99, frame=F, skin=False)
-    for q in (.056, .032, .012):
-        t = np.array(list(run(TAU * q, .024))); an = t[:, 2] / q
-        crown.put(np.stack([0 * an + 1.102, q * np.cos(an), q * np.sin(an)], 1), np.stack([0 * an, np.sin(an), -np.cos(an)], 1), np.stack([0 * an, np.cos(an), np.sin(an)], 1), t[:, 0], t[:, 1], .024, ROSE, .9)
-
-    dial = Part("dial", 7.0, 1.6, .84)
-    sub = lambda x, y, g: np.hypot(x - P_FOURTH[0], y - P_FOURTH[1]) > g
-    ring = lambda q, a: sub(q * np.cos(a), q * np.sin(a), .176)
-    nums = [(12 if h == 0 else h, polar(.745, 90 - 30 * h)) for h in range(12)]
-    def clear(q, a):
-        x, y = q * np.cos(a), q * np.sin(a); ok = ring(q, a)
-        for h, n in nums:
-            if not sub(n[0], n[1], .228): continue
-            ok &= (np.abs(x - n[0]) > (.082 if h > 9 else .052)) | (np.abs(y - n[1]) > .066)
-        return ok
-    dial.disc(DIAL, .0240, np.arange(.900, .575, -.0226), .06, clear); dial.disc_skin(.565, .915, .056, ring, 240, 12)
-    dial.wall(GILT, .022, .565, .030, .062, keep=lambda z, a: ring(.565, a), skin=False); dial.disc(GILT, .022, (.560,), .062, ring)
-    for h, n in nums:
-        if not sub(n[0], n[1], .228): continue
-        d = str(h); e = .155
-        for k, ch in enumerate(d):
-            dial.glyph(GILT, e, (n[0] + (k - (len(d) - 1) / 2) * e * .56, n[1] - .004, .068), DIGITS[int(ch)], .6, h / 12)
-    small = Part("small dial", 8.0, .9, .98, P_FOURTH)
-    small.disc(BLUE, .0200, np.arange(.150, .075, -.0185), .064); small.disc_skin(.066, .170, .060, None, 60, 3); small.disc(GILT, .022, (.166,), .068)
-
-    hub = lambda p, r, z, st: (p.disc(st, .021, np.arange(r - .01, .012, -.02), z), p.disc_skin(0, r, z - .003, None, 24, 1))
-    tip = lambda y0, y1, w0, w1: (lambda y: lerp(w0, w1, (y - y0) / (y1 - y0)) * (1 if y < y1 - .06 else max(.25, (y1 - y) / .06)))
-    hour = Part("hour hand", 8.5, .8, 1.16); hour.blade(HAND, .0205, -.13, .50, tip(-.13, .50, .036, .058), .095); hub(hour, .072, .098, HAND)
-    minute = Part("minute hand", 8.9, .8, 1.28); minute.blade(HAND, .0205, -.17, .84, tip(-.17, .84, .030, .042), .125); hub(minute, .060, .128, HAND); minute.disc(RUBY, .024, (.014,), .134)
-    second = Part("small second", 9.2, .6, 1.14, P_FOURTH); second.blade(RUBY, .020, -.05, .145, tip(-.05, .145, .011, .011), .085); hub(second, .026, .088, STEEL)
-    bezel = Part("bezel", 9.4, 1.8, 1.66); bezel.torus(ROSE, .0265, .955, .072, .095, .85)
-
-    for name, sg in (("strap top", 1), ("strap bottom", -1)):
-        st = Part(name, 14.6, 1.7, 0.0)
-        wide = lambda y: lerp(.350, .300, np.clip((y - 1.0) / 1.3, 0, 1))
-        zc = lambda y: -.02 - .34 * np.maximum(0, y - 1.02) ** 2 + .05 * np.exp(-((y - 1.16) / .1) ** 2)
-        for y in np.arange(1.035, 2.75, .0272):
-            w = wide(y); t = np.array(list(run(2 * w, .0285))); x = t[:, 2] - w; o = 0 * x; d = (zc(y + .01) - zc(y)) / .01
-            edge = np.abs(np.abs(x) - (w - .055)) < .016
-            st.put(np.stack([x, o + sg * y, o + zc(y)], 1), np.stack([o + 1, o, o], 1), unit(np.stack([o, o + 1, o + sg * d], 1)), t[:, 0], t[:, 1], .0285, np.where(edge, STITCH, STRAP), (y - 1.03) / 1.75)
-        y = np.linspace(1.0, 2.78, 24); w = wide(y); V = np.concatenate([np.stack([-w, sg * y, zc(y) - .004], 1), np.stack([w, sg * y, zc(y) - .004], 1)])
-        i = np.arange(23); st.skin(V, np.concatenate([np.stack([i, i + 1, i + 24], 1), np.stack([i + 1, i + 25, i + 24], 1)]))
-    return W
-
-
-WHEELS = build()
-PARTS = Part.all
-NAME = {p.name: p for p in PARTS}
-ORDER = np.argsort(np.argsort([p.lift for p in PARTS])) / (len(PARTS) - 1)      # closes from the bottom up
-SPARE = 520                                  # letters no part needed; they stay in the air
+# ------------------------------------------------------------ materials: gold leads, the rest keeps it company
+#  colour, how metallic, how tight the shine                                 in the order movement.py names them
+STUFF = [((1.00, .66, .22), 1.00, 26),      # yellow gold: wheels, case
+         ((1.00, .54, .27), .85, 18),       # rose gold: plate and bridges
+         ((.62, .45, .23), .62, 18),        # old gold: dial
+         ((.62, .34, .13), .45, 10),        # the undersides, in shade
+         ((1.10, .86, .48), 1.45, 40),      # polished edges
+         ((.80, .80, .80), 1.15, 34),       # steel
+         ((.20, .42, 1.0), 1.35, 30),       # steel, blued by heat
+         ((1.0, .07, .16), 1.60, 34),       # ruby
+         ((.10, .07, .05), .15, 8),         # printing on the dial
+         ((1.25, 1.18, 1.05), 1.35, 24),     # the hands
+         ((.20, .115, .065), .22, 7),       # leather
+         ((1.00, .70, .30), .60, 14),       # gold thread
+         ((.34, .38, .44), .90, 20)]        # glass
+NAME = {p["name"]: i for i, p in enumerate(PARTS)}
+_far = np.array([abs(p["lift"]) for p in PARTS]); ORDER = np.argsort(np.argsort(_far)) / (len(PARTS) - 1)
+SPARE = 1100                                 # letters no part needed; they stay in the air
+GAP = .27                                    # how far apart the pieces float
 
 
 # ------------------------------------------------------------ shaders
@@ -307,23 +75,32 @@ layout(location=1) in vec4 b;       // reading direction, size
 layout(location=2) in vec4 c;       // up, tile
 layout(location=3) in vec4 d;       // width, order, material, lean
 layout(location=4) in vec4 luck;
-uniform sampler2D uPose, uShadow; uniform mat4 uView, uProj, uLamp; uniform mat3 uTurn; uniform vec3 uShift, uEye, uKey; uniform float uT, uClock, uWide, uTall;
-uniform vec4 uStuff[11]; uniform float uShine[11];
+uniform sampler2D uPose, uShadow; uniform mat4 uView, uProj, uLamp; uniform mat3 uTurn; uniform vec3 uShift, uEye, uKey; uniform float uT, uClock, uReach, uSoft;
+uniform vec4 uStuff[13]; uniform float uShine[13];
 out vec2 vUv; out vec3 vCol;
 const float PI = 3.14159265;
-vec2 onscreen(vec3 dir, vec3 v){ vec3 q = mat3(uView)*dir; return q.xy + q.z*v.xy/(-v.z); }
-vec2 fit(vec2 v){ float l = length(v)+1e-5; return v*clamp(l,.55,1.04)/l; }
+mat3 spin(vec3 e){ vec3 c = cos(e), s = sin(e);              // turned about all three axes
+  return mat3(1,0,0, 0,c.x,s.x, 0,-s.x,c.x)*mat3(c.y,0,-s.y, 0,1,0, s.y,0,c.y)*mat3(c.z,s.z,0, -s.z,c.z,0, 0,0,1); }
+float box(float x, float a, float b, float s){ return smoothstep(a-s,a+s,x)*(1.-smoothstep(b-s,b+s,x)); }
+float studio(vec3 r){                                        // what polished metal sees: a big soft light above, a strip on each side, a dark room
+  return 1.25*box(r.y,.30,.80,.16)*box(r.x,-.75,.55,.25)*step(0.,r.z+.6) + .75*box(r.x,.62,.86,.07)*box(r.y,-.6,.6,.2) + .45*box(r.x,-.92,-.74,.06) + .20*smoothstep(-.2,1.,r.z) + .05; }
+vec2 onscreen(vec3 q, vec3 v){ return q.xy + q.z*v.xy/(-v.z); }
 void main(){
   int i = int(a.x+.5); bool spare = a.x < -.5; float size = b.w;
   // Before they are needed, all letters turn together in one great ring, like the track of a clock.
   float w = luck.x*2.*PI - uClock*(.10+.10*luck.y), rr = 2.05+.62*(luck.y-.5)+.22*(luck.z-.5);
   vec3 ring = vec3(cos(w)*rr, sin(w)*rr*.94, (luck.w-.5)*.5+.35*sin(w*2.+.7));
-  vec3 lit, p, al = vec3(1,0,0), up = vec3(0,1,0), n = vec3(0,0,1); float land = 0.;
+  vec3 tumble = (luck.xyz-.5)*2.*PI + uClock*(luck.yzw-.5)*1.5;
+  vec3 lit, p, al = vec3(1,0,0), up = vec3(0,1,0), n; float land = 0.;
   if (spare) {
-    float s = smoothstep(11., 15., uT); vec2 seat = vec2(cos(w*.6+luck.w*6.)*uWide, 0.)*pow(luck.z,.55);
-    seat.y = (luck.y*2.-1.)*uTall*1.05 + .05*sin(uClock*.3+luck.x*40.);
-    p = mix(ring, vec3(seat.x+.06*sin(uClock*.23+luck.y*30.), seat.y, (luck.w-.55)*2.6), s);
-    lit = mix(vec3(1.,.66,.34), vec3(.95,.90,.84), luck.z)*(.40+.35*sin(uClock*.8+luck.x*50.)); size = .020*mix(1., clamp(uTall/1.8,.4,2.2), s)*(.7+.7*luck.w);
+    // each has a place of its own in the room; the view moves past them, never the other way round
+    float s = smoothstep(9., 20., uT), far = .9+6.6*pow(luck.z,1.2), an = luck.x*2.*PI+uClock*.012*(1.+luck.y), h = luck.w*2.-1.;
+    vec3 seat = vec3(cos(an)*sqrt(1.-h*h*.8), h*.72, sin(an)*sqrt(1.-h*h*.8))*far + .06*sin(uClock*vec3(.23,.31,.27)+luck.yzx*40.);
+    p = mix(ring, seat, s); float R = length(p);
+    mat3 G = spin(tumble); al = G*al; up = G*up;
+    lit = mix(vec3(1.,.62,.26), vec3(1.,.86,.62), luck.y)*(.45+.35*sin(uClock*.8+luck.x*50.));
+    lit *= mix(1., (1.-smoothstep(.95,1.3,R/uReach))*smoothstep(.02+.12*luck.y,.05+.2*luck.y,R/uReach), s)*smoothstep(.6,1.6,length(p-uEye));
+    size = .021*mix(1., pow(clamp(R/1.7,.4,3.2),.7), s)*(.7+.6*luck.w);
   } else {
     vec4 A = texelFetch(uPose,ivec2(0,i),0), B = texelFetch(uPose,ivec2(1,i),0), C = texelFetch(uPose,ivec2(2,i),0), D = texelFetch(uPose,ivec2(3,i),0);
     vec4 q = vec4(a.yzw,1); mat3 R = transpose(mat3(A.xyz,B.xyz,C.xyz));
@@ -333,35 +110,34 @@ void main(){
     land = t*t*t*(t*(t*6.-15.)+10.);
     p = mix(ring, home, land) + vec3(-sin(w),cos(w),0)*sin(PI*land)*-.45*(.4+luck.z) + vec3(0,0,.5)*sin(PI*land)*luck.y;
 
-    // metal: a soft body colour, a tight shine, and a glint that differs from letter to letter
+    // In the air a letter tumbles freely; as it lands it turns into its place, and keeps a slight tilt of its own.
+    vec3 V = normalize(uEye-p); float away = 1.-smoothstep(.45,1.,land);
+    if (dot(n,V) < 0. && land > .5) { al = -al; n = -n; }                            // from behind it still reads
+    mat3 F = mat3(al,up,n)*spin(mix((luck.yzx-.5)*vec3(.26,.32,0.)+vec3(0,0,d.w), tumble*1.6, away));
+    al = F[0]; up = F[1]; n = F[2];
+
+    // metal
     vec4 S = uStuff[int(d.z+.5)]; float tight = uShine[int(d.z+.5)];
-    vec3 V = normalize(uEye-p), N = n*(dot(n,V) < 0. ? -1. : 1.);
-    vec3 J = normalize(N + (luck.xyz-.5)*.34), H = normalize(uKey+V), H2 = normalize(normalize(vec3(.75,-.15,.55))+V);
+    vec3 N = n*(dot(n,V) < 0. ? -1. : 1.), H = normalize(uKey+V);
     vec3 s3 = (uLamp*vec4(p,1)).xyz*.5+.5; float sh = 0.;
-    for (int k = 0; k < 12; k++) { float g = float(k)*2.4, r = sqrt((float(k)+.5)/12.)*.010;
-      sh += textureLod(uShadow, s3.xy+vec2(cos(g),sin(g))*r, 0.).r > s3.z-.006 ? 1. : 0.; } sh /= 12.;
-    float body = .17+(.10+.90*sh)*.62*smoothstep(-.15,1.,dot(N,uKey)) + .14*max(dot(N,normalize(vec3(.75,-.15,.55))),0.);
-    float shine = pow(max(dot(J,H),0.),tight)*(.12+.88*sh) + .30*pow(max(dot(J,H2),0.),tight*.7);
-    float rim = pow(1.-abs(dot(N,V)),3.)*.20;
-    lit = S.rgb*(body*1.05+rim) + mix(S.rgb,vec3(1.,.95,.86),.45)*shine*S.w*.95;
-    lit *= .86+.28*luck.y;
-    vec3 idle = mix(S.rgb,vec3(1.,.72,.42),.35)*(.16+.20*luck.z);
+    for (int k = 0; k < 8; k++) { float g = float(k)*2.4, r = sqrt((float(k)+.5)/8.)*.008;
+      sh += textureLod(uShadow, s3.xy+vec2(cos(g),sin(g))*r, 0.).r > s3.z-.005 ? 1. : 0.; } sh = mix(sh/8., 1., uSoft);
+    float nl = dot(N,uKey), body = .13+(.08+.92*sh)*.50*smoothstep(-.15,1.,nl);
+    float env = studio(reflect(-V,N))*(.30+.70*sh), shine = pow(max(dot(N,H),0.),tight)*(.10+.90*sh);
+    lit = S.rgb*(body+.62*env*S.w) + mix(S.rgb,vec3(1.,.95,.86),.55)*(shine*.85+.22*env*env)*S.w;
+    lit *= .84+.32*luck.y;
+    vec3 idle = mix(S.rgb,vec3(1.,.66,.30),.55)*(.15+.20*luck.z);
     lit = mix(idle, lit, smoothstep(.55,1.,land)) + S.rgb*.35*sin(PI*land)*step(.6,luck.x);
-    size *= mix(.62, 1., smoothstep(0.,.8,land));
+    size *= mix(.66, 1., smoothstep(0.,.8,land));
   }
   lit *= smoothstep(0.,1.4,uT+.6*luck.x-.3);
-  vec3 v = (uView*vec4(p,1)).xyz;
-  float f = smoothstep(.70,1.,land);
-  vec2 x = fit(onscreen(al,v)), y = fit(onscreen(up,v)); float cr = x.x*y.y-x.y*y.x; x *= cr > 0. ? 1. : -1.;
-  y = mix(vec2(-x.y,x.x)*.7, y, clamp((abs(cr)-.15)/.25,0.,1.));
-  x = mix(vec2(1,0), x, f); y = mix(vec2(0,1), y, f);
-  float lean = d.w + (1.-land)*((luck.x-.5)*8.+uClock*(luck.y-.5)*1.2), flip = (1.-land)*((luck.z-.5)*8.+uClock*(luck.w-.5)*1.6);
-  float cs = cos(lean), sn = sin(lean), face = cos(flip); if (abs(face) < .2) face = .2;
-  vec2 x2 = (x*cs+y*sn)*face, y2 = y*cs-x*sn;
+  vec3 v = (uView*vec4(p,1)).xyz; mat3 W = mat3(uView);
+  vec2 x = onscreen(W*al,v), y = onscreen(W*up,v); float lx = length(x)+1e-5, ly = length(y)+1e-5;
+  x *= max(lx,.20)/lx; y *= max(ly,.20)/ly;                                          // edge-on, but never quite gone
   vec2 q2 = vec2(gl_VertexID&1, gl_VertexID>>1), e = vec2((q2.x*2.-1.)*min(d.x*.5+.12,1.7), mix(-.74,.70,q2.y));
-  v += normalize(-v)*.012 + vec3(x2*e.x+y2*e.y,0)*size;
+  v += normalize(-v)*.008 + vec3(x*e.x+y*e.y,0)*size;
   int tile = int(c.w+.5); vUv = (vec2(float(tile%9)*224.,float(tile/9)*96.)+vec2(112.+64.*e.x,46.-64.*e.y))/2048.;
-  vCol = lit*1.35;
+  vCol = lit*1.18;
   gl_Position = max(lit.r,max(lit.g,lit.b)) < .008 ? vec4(2,2,2,1) : uProj*vec4(v,1);
 }"""
 FS = """#version 330 core
@@ -412,11 +188,12 @@ def rz(a): c, s = np.cos(a), np.sin(a); return np.array([[c, -s, 0], [s, c, 0], 
 
 
 KEY = unit(np.array([-.50, .62, .72]))
-LAMP = np.diag([1 / 2.6, 1 / 2.6, -1 / 6, 1.]) @ look(KEY * 6, np.zeros(3)); LAMP[2, 3] -= 1
+LAMP = np.diag([1 / 2.7, 1 / 2.7, -1 / 7, 1.]) @ look(KEY * 7, np.zeros(3)); LAMP[2, 3] -= 1
 FOV = np.tan(np.radians(17.5))
-#                  time, tilt, turn, distance, which height to look at
-SHOTS = np.array([[0, .80, -.75, 6.6, -.55], [1.5, .76, -.62, 3.5, -.66], [3.2, .78, -.36, 3.7, -.36], [5.0, .88, -.05, 5.4, -.28], [7.6, .98, .30, 8.2, .0],
-                  [10.6, .95, .62, 9.0, .22], [12.2, .90, .74, 8.0, .14], [14.4, .42, .42, 5.2, .0], [16.6, .10, .0, 4.9, .0], [18.5, .06, -.12, 5.0, .0]])
+#                  time, tilt, turn, distance, which height to look at, turned over (pi: the bridges face you)
+SHOTS = np.array([[0, .74, -.70, 5.8, -.95, np.pi], [1.8, .70, -.55, 3.3, -.98, np.pi], [4.0, .76, -.25, 3.9, -.70, np.pi], [6.5, .88, .15, 5.8, -.85, np.pi], [9.5, .92, .50, 7.4, -1.05, np.pi],
+                  [12.0, .84, .80, 6.0, -.65, np.pi], [13.9, .42, .95, 3.6, -.12, np.pi], [15.4, .26, 1.08, 3.3, -.12, np.pi - .15], [17.4, .74, .95, 5.2, .10, 0], [19.3, .98, .70, 7.6, -.20, 0],
+                  [21.2, .92, .48, 7.4, -.20, 0], [23.0, .46, .20, 4.5, .0, 0], [24.6, .20, .05, 4.3, .0, 0], [27.4, .10, .0, 4.9, .0, 0], [29.4, .06, -.10, 5.0, .0, 0]])
 END = SHOTS[-1, 0]
 _G = np.gradient(SHOTS[:, 1:], SHOTS[:, 0], axis=0); _G[0] = _G[-1] = 0
 
@@ -446,10 +223,12 @@ class Watch:
     def restart(self):
         self.t, self.down = 0.0, None
         self.apart, self.want_apart = 1.0, None          # None: the script decides
-        self.yaw = self.pitch = 0.0; self.zoom = 1.0; self.want = [0.0, 0.0, 1.0]
+        self.yaw = self.pitch = 0.0; self.zoom = 1.0; self.want = [0.0, 0.0, 1.0]; self.pan = np.zeros(2); self.moving = None
+        self.extra, self.lag, self.slow, self.over, self.want_over = 0.0, 0.0, False, 0.0, 0.0
+        self.wound, self.want_wound, self.stem, self.last_setting = 0.0, 0, 0.0, None
 
     def setup(self):
-        rows = np.concatenate([r for p in PARTS for r in p.rows])
+        rows = _m["rows"]; rows = np.column_stack([rows, rng.random((len(rows), 4))])
         n = SPARE; g = [GLYPHS[i] for i in rng.integers(len(GLYPHS), size=n)]
         spare = np.zeros((n, rows.shape[1])); spare[:, 0] = -1; spare[:, 4] = 1; spare[:, 9] = 1; spare[:, 11] = [t for t, _ in g]; spare[:, 12] = [a for _, a in g]; spare[:, 16:] = rng.random((n, 4))
         data = np.concatenate([rows, spare]).astype(np.float32); self.count = len(data)
@@ -457,13 +236,7 @@ class Watch:
         glBindBuffer(GL_ARRAY_BUFFER, glGenBuffers(1)); glBufferData(GL_ARRAY_BUFFER, data.nbytes, data, GL_STATIC_DRAW)
         for i in range(5):
             glEnableVertexAttribArray(i); glVertexAttribPointer(i, 4, GL_FLOAT, False, 80, ctypes.c_void_p(16 * i)); glVertexAttribDivisor(i, 1)
-        V, T, k = [], [], 0
-        for p in PARTS:
-            for v, tri in zip(p.V, p.T):
-                V.append(np.column_stack([v, np.full(len(v), p.id)]))
-            for tri in p.T: T.append(tri + k)
-            k += sum(map(len, p.V))
-        V, T = np.concatenate(V).astype(np.float32), np.concatenate(T).astype(np.uint32); self.tris = T.size
+        V, T = _m["V"], _m["T"]; self.tris = T.size
         self.skin = glGenVertexArrays(1); glBindVertexArray(self.skin)
         glBindBuffer(GL_ARRAY_BUFFER, glGenBuffers(1)); glBufferData(GL_ARRAY_BUFFER, V.nbytes, V, GL_STATIC_DRAW)
         glEnableVertexAttribArray(0); glVertexAttribPointer(0, 4, GL_FLOAT, False, 16, None)
@@ -505,65 +278,95 @@ class Watch:
     # --- how it runs
 
     def now(self):
-        n = time.time(); L = time.localtime(n); return L.tm_hour % 12, L.tm_min, L.tm_sec + n % 1
+        """Seconds since midnight, where you are."""
+        n = time.time(); L = time.localtime(n); return L.tm_hour * 3600 + L.tm_min * 60 + L.tm_sec + n % 1
 
-    def angles(self):
-        """Every wheel's angle follows from the one before it: tooth against gap, in the ratio of their teeth."""
-        h, m, s = self.now()
-        beat = np.floor(s * 5) / 5 + .2 * smooth(0, .35, (s * 5) % 1)                       # five ticks a second
-        spin = -TAU * beat / 60 - TAU * m - self.windup                                       # the fourth wheel carries the seconds
-        W, A = WHEELS, {}
-        train = [("barrel", "centre"), ("centre", "third"), ("third", "fourth"), ("fourth", "escape")]
-        A["fourth"] = spin
-        def follow(big, small, know):
-            a, b = W[big], W[small]; d = b.at - a.at; al = np.arctan2(d[1], d[0]); N, n = a.N, b.pinion
-            if know == "small":                                                               # work back up the train
-                v = n * (al + np.pi - A[small]) / TAU; A[big] = al - TAU * (.5 - v) / N
-            else:
-                u = N * (al - A[big]) / TAU; A[small] = al + np.pi - TAU * (.5 - u) / n
-        follow("third", "fourth", "small"); follow("centre", "third", "small"); follow("barrel", "centre", "small"); follow("fourth", "escape", "big")
-        return A, h, m, s, beat
+    def mechanism(self):
+        """Work out every moving part from the one that drives it."""
+        G, t, A = GEAR, self.t, {}
+        shown = self.now() - self.lag; beat = (shown + self.extra) * 5                         # five ticks a second
+        n = np.floor(beat); f = beat - n; glide = 1 - smooth(13.2, 14.0, t)                    # while it is being built the train just turns
+        # Escapement. The balance swings through the middle once a beat; there its ruby knocks the fork across,
+        # the fork lets one tooth go, the wheel jumps half a tooth, and the next tooth is caught on the other side.
+        step = n + smooth(.02, .20, f); step = lerp(step, beat, glide)
+        alive = smooth(13.7, 15.4, t); swing = np.sin(np.pi * beat) * alive
+        side = 1 if n % 2 else -1; lever = side * (2 * smooth(0, .12, f) - 1) * .105 * (1 - glide)
+        A["escape wheel"] = E = step * TAU / 30
+        mesh = lambda way, N, a, M: way + np.pi - TAU * (.5 - N * (way - a) / TAU) / M         # a tooth of one meets a gap of the other
+        A["fourth wheel"] = mesh(G["fourth_escape"] + np.pi, 7, E, 70)
+        A["third wheel"] = mesh(G["third_fourth"] + np.pi, 8, A["fourth wheel"], 60)
+        A["centre wheel"] = mesh(G["centre_third"] + np.pi, 10, A["third wheel"], 80)
+        A["barrel"] = A["barrel cover"] = mesh(G["barrel_centre"] + np.pi, 12, A["centre wheel"], 84)
+        A["pallet fork"], A["balance"], A["roller"], A["hairspring"] = lever, 1.9 * swing, 1.9 * swing, .30 * swing
+        A["seconds hand"] = -(step - self.extra * 5) * TAU / 300
+        # Hands and motion works: set from twelve to now, through the crown
+        self.set = smooth(23.3, 25.8, t); m = (shown / 60 + 360) % 720 - 360; m *= self.set
+        A["cannon pinion"] = A["minute hand"] = A["hand cap"] = -TAU * m / 60
+        A["minute wheel"] = mesh(G["cannon_minute"], 12, A["cannon pinion"], 36); A["hour hand"] = -TAU * m / 720
+        A["hour wheel"] = mesh(G["minute_hour"], 10, A["minute wheel"], 40)
+        A["setting wheel"] = A["setting wheel screw"] = mesh(G["minute_setting"], 36, A["minute wheel"], 15)
+        self.pull = smooth(22.8, 23.3, t) - smooth(25.8, 26.1, t)
+        if self.last_setting is not None: self.stem += (A["setting wheel"] - self.last_setting) * 15 / 16 * (self.pull > .5)
+        self.last_setting = A["setting wheel"]
+        # Winding: crown, winding pinion, crown wheel, ratchet; the click drops behind every tooth
+        q = self.wound; A["ratchet wheel"] = np.radians(158) + TAU / 96 + q * TAU / 48
+        for k in ("ratchet screw", "barrel arbor", "mainspring"): A[k] = q * TAU / 48
+        A["crown wheel"] = mesh(G["crown_ratchet"] + np.pi, 48, A["ratchet wheel"], 32)
+        A["click"] = A["click screw"] = -.13 * np.abs(np.sin(np.pi * q)) ** .7
+        turn = self.stem - q * 32 / 22 * TAU / 32
+        for k in ("stem", "crown", "winding pinion", "sliding pinion"): A[k] = turn
+        A["setting lever"], A["yoke"] = .13 * self.pull, -.22 * self.pull
+        self.breath = swing
+        return A
 
     def poses(self):
-        A, h, m, s, beat = self.angles()
-        set_ = smooth(10.2, 13.6, self.t)                                                     # hands sweep from twelve to now
-        minutes = (h * 60 + m + s / 60) * set_
-        turn = {k: A[k] for k in WHEELS}
-        swing = np.sin(TAU * 1.25 * self.clock)
-        turn.update({"balance": 2.0 * swing, "spring": .35 * swing, "hour hand": -TAU * minutes / 720, "minute hand": -TAU * minutes / 60, "small second": -TAU * beat / 60 * set_})
-        out = np.zeros((len(PARTS), 4, 4), np.float32)
-        for p, o in zip(PARTS, ORDER):
-            x = smooth(0, 1, self.apart * 1.6 - .6 * (1 - o))
-            R = rz(turn.get(p.name, 0.0))
-            if p.name == "spring": R = R * np.array([1 + .07 * swing, 1 + .07 * swing, 1])
-            at = p.at + [0, 0, p.lift * x]
-            if p.name == "crown": at = at + [.42 * x, 0, 0]
-            if p.name.startswith("strap"): at = at + [0, (.55 if "top" in p.name else -.55) * x, -.95 * x]
-            out[p.id, :3, :3], out[p.id, :3, 3], out[p.id, 3, :2] = R, at, (p.start, p.length)
+        A = self.mechanism(); out = np.zeros((len(PARTS), 4, 4), np.float32); t = self.t
+        early, late = 1 - smooth(11.9, 13.9, t), 1 - smooth(20.6, 23.0, t)
+        self.floating = smooth(0, 1, self.apart) if self.want_apart is not None else early if t < 14 else 0.0
+        for i, (p, o) in enumerate(zip(PARTS, ORDER)):
+            name, group = p["name"], p["group"]
+            a = self.apart if self.want_apart is not None else early if group == "a" else late
+            x = smooth(0, 1, a * 1.6 - .6 * (1 - o)); lift = p["lift"] * (GAP if self.want_apart is None else .31) * x
+            if self.want_apart is None and group == "c": lift *= .55
+            on_stem = name in ("stem", "crown", "winding pinion", "sliding pinion"); g = A.get(name, 0.0)
+            R = rx(g) if on_stem else rz(g)
+            if name == "hairspring": R = R @ np.diag([1 + .07 * self.breath, 1 + .07 * self.breath, 1])
+            at = np.array([*p["at"], lift])
+            if on_stem:
+                out_ = {"stem": .34, "crown": .62, "winding pinion": .20, "sliding pinion": .06}[name]
+                at += [out_ * x + self.pull * {"stem": .045, "crown": .045, "sliding pinion": -.036}.get(name, 0), 0, GEAR["stem_z"]]
+            elif name.startswith("strap"): at += [0, (1.55 if "top" in name else -1.55) * x, 0]
+            elif name.startswith("spring bar"): at += [0, (.25 if "top" in name else -.25) * x, -.09]
+            out[i, :3, :3], out[i, :3, 3], out[i, 3, :2] = R, at, (p["start"], p["length"])
         return out
 
     def update(self, dt):
-        self.clock += dt; self.t += dt
-        if self.want_apart is None: self.apart = 1 - smooth(11.6, 14.6, self.t)
-        else:
-            step = dt / 2.6; self.apart = float(np.clip(self.apart + np.clip(self.want_apart - self.apart, -step, step), 0, 1))
-        # the wheels run fast while you watch them being built, then settle to real time
-        rate = 1.5 * (1 - smooth(12, 16, self.t)) + (.9 * smooth(0, 1, self.apart) if self.want_apart is not None else 0)
-        self.windup = getattr(self, "windup", 0.0) + dt * rate
+        self.clock += dt; self.t += dt; t = self.t
+        if self.want_apart is not None:
+            step = dt / 3.2; self.apart = float(np.clip(self.apart + np.clip(self.want_apart - self.apart, -step, step), 0, 1))
+        # the wheels run fast while they are being built, then wait for the balance
+        rate = 7 * (1 - smooth(11.5, 13.6, t)); self.extra += dt * rate
+        if t > 13.6: self.extra += (round(self.extra / .4) * .4 - self.extra) * (1 - np.exp(-6 * dt))
+        if self.slow: self.lag += dt * .94
+        else: self.lag *= np.exp(-3.2 * dt); self.lag = self.lag if self.lag > 1e-4 else 0.0
+        for when in (26.4, 27.1, 27.8):                                                        # three strokes of winding
+            if t - dt < when <= t and self.want_apart is None: self.want_wound += 5
+        self.wound += (self.want_wound - self.wound) * (1 - np.exp(-6 * dt))
         k = 1 - np.exp(-9 * dt)
         self.yaw += (self.want[0] - self.yaw) * k; self.pitch += (self.want[1] - self.pitch) * k; self.zoom += (self.want[2] - self.zoom) * k
+        self.over += (self.want_over - self.over) * (1 - np.exp(-3.2 * dt))
 
     def draw(self):
         w, h = glfw.get_framebuffer_size(self.win)
         if w < 2 or h < 2: return
         if self.size != (w, h): self.resize(w, h)
-        tilt, turn, dist, high = shot(self.t)
+        tilt, turn, dist, high, over = shot(self.t); over += self.over
         if self.want_apart is not None:
-            a = smooth(0, 1, self.apart); tilt, turn, dist, high = tilt + .98 * a, turn + .45 * a, dist + 4.0 * a, high + .22 * a
+            a = smooth(0, 1, self.apart); tilt, turn, dist, high = tilt + 1.0 * a, turn + .45 * a, dist + 5.3 * a, high - .72 * a
         idle = smooth(END - 2, END + 3, self.t); turn += idle * .22 * np.sin(self.clock * .35); tilt += idle * .06 * np.sin(self.clock * .27)
         dist *= self.zoom * max(1, .80 * h / w)
-        R = rx(-tilt + self.pitch) @ ry(0) @ rz(0); R = ry(self.yaw) @ R @ rz(turn * smooth(0, .5, tilt)) @ ry(turn * (1 - smooth(0, .5, tilt)))
-        shift, eye = np.array([0, 0, -high]), np.array([0, 0, dist]); view = np.eye(4); view[2, 3] = -dist
+        R = rx(-tilt + self.pitch) @ ry(0) @ rz(0); R = ry(self.yaw) @ R @ rz(turn * smooth(0, .5, tilt)) @ ry(turn * (1 - smooth(0, .5, tilt))) @ ry(over)
+        shift, eye = np.array([0, 0, -high]), np.array([*-self.pan, dist]); view = np.eye(4); view[:3, 3] = *self.pan, -dist; self.dist = dist
         n, f = .05, 40.; proj = np.array([[h / w / FOV, 0, 0, 0], [0, 1 / FOV, 0, 0], [0, 0, (f + n) / (n - f), 2 * f * n / (n - f)], [0, 0, -1, 0]])
         self.bind(0, self.pose); glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 4, len(PARTS), GL_RGBA, GL_FLOAT, self.poses())
         self.bind(2, self.tiles); self.bind(3, 0)
@@ -576,7 +379,7 @@ class Watch:
         glColorMask(False, False, False, False); self.Pskin.use(uView=view, uProj=proj); glDrawElements(GL_TRIANGLES, self.tris, GL_UNSIGNED_INT, None); glColorMask(True, True, True, True)
         self.bind(3, self.shadow); glDepthMask(False); glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
         glBindVertexArray(self.vao)
-        self.P.use(**both, uTiles=2, uShadow=3, uLamp=LAMP, uView=view, uProj=proj, uEye=eye, uKey=KEY, uClock=self.clock, uWide=dist * FOV * w / h * 1.15, uTall=dist * FOV)
+        self.P.use(**both, uTiles=2, uShadow=3, uLamp=LAMP, uView=view, uProj=proj, uEye=eye, uKey=KEY, uClock=self.clock, uReach=dist * FOV * max(w / h, 1) * 1.18, uSoft=.65 * self.floating)
         glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, self.count)
         glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glBindVertexArray(self.bare)
         def full(to, prog, src, **u):
@@ -592,20 +395,34 @@ class Watch:
     # --- mouse and keys
 
     def on_mouse_button(self, win, button, action, mods):
-        if button == glfw.MOUSE_BUTTON_LEFT: self.down = glfw.get_cursor_pos(win) if action == glfw.PRESS else None
+        at = glfw.get_cursor_pos(win) if action == glfw.PRESS else None
+        if button == glfw.MOUSE_BUTTON_LEFT: self.down = at
+        elif button == glfw.MOUSE_BUTTON_RIGHT: self.moving = at
 
     def on_cursor_pos(self, win, x, y):
+        if self.moving:                                      # the point under the cursor stays under it
+            k = 2 * self.dist * FOV / glfw.get_window_size(win)[1]; self.pan = np.clip(self.pan + [(x - self.moving[0]) * k, (self.moving[1] - y) * k], -3, 3); self.moving = (x, y)
         if not self.down: return
         dx, dy = x - self.down[0], y - self.down[1]; self.down = (x, y)
         self.want[0] += dx * .007; self.want[1] = float(np.clip(self.want[1] + dy * .006, -1.5, 1.9))
 
-    def on_scroll(self, win, dx, dy): self.want[2] = float(np.clip(self.want[2] * np.exp(-dy * .12), .22, 1.8))
+    def skip(self):
+        self.t, self.extra, self.want_wound = END, round(self.extra / .4) * .4, self.want_wound + 0
+
+    def on_scroll(self, win, dx, dy): self.want[2] = float(np.clip(self.want[2] * np.exp(-dy * .12), .16, 1.8))
 
     def on_key(self, win, key, code, action, mods):
         if action != glfw.PRESS: return
         if key == glfw.KEY_ESCAPE: glfw.set_window_should_close(win, True)
         elif key == glfw.KEY_R: self.restart()
-        elif key == glfw.KEY_SPACE and self.t > 16.5: self.want_apart = 0.0 if (self.want_apart or 0) > .5 else 1.0
+        elif key == glfw.KEY_SPACE:
+            if self.t < END - 1: self.skip()
+            else:
+                if self.want_apart is None: self.apart = 0.0
+                self.want_apart = 0.0 if (self.want_apart or 0) > .5 else 1.0
+        elif key == glfw.KEY_W: self.want_wound += 5
+        elif key == glfw.KEY_S: self.slow = not self.slow
+        elif key == glfw.KEY_B: self.want_over = 0.0 if self.want_over else np.pi
         elif key in (glfw.KEY_F, glfw.KEY_F11):
             if self.windowed: glfw.set_window_monitor(win, None, *self.windowed, 0); self.windowed = None
             else:
