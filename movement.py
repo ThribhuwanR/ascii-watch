@@ -219,6 +219,7 @@ CROWNWHEEL = np.array([9.7, 0]); BARREL = meet(C, M_BARREL * 96 / 2, CROWNWHEEL,
 STEM_Z = -.125
 MINUTE = pol(M_MOTION * 48 / 2, -30.7); _s = M_MOTION * 51 / 2
 SETTING = np.array([MINUTE[0] + np.sqrt(_s ** 2 - MINUTE[1] ** 2), 0])
+SPRING = dict(r0=1.7, pitch=.5, turns=6.2, wall=7.25)          # the mainspring: mm
 CLICK = BARREL + pol(M_WIND * 24 + 2.0, 158)
 
 
@@ -262,8 +263,9 @@ def build():
     arms = unary_union([ring(rb - 1.0, rb), ring(0, 1.9)] + [bar((0, 0), pol(rb - .4, 36 + 72 * k), .85) for k in range(5)])
     b.face(arms, -.140, .40, GOLD); b.edge(ring(0, rb - .45), -.212, -.146, .40, GOLD); b.teeth(84, M_BARREL, -.146, GOLD)
     p = Part("mainspring", 1.0, 1.5, -3.8, BARREL)                                # a long blued ribbon, coiled on edge
-    a = np.linspace(0, 8 * TAU, 1400); r = 1.7 + 4.9 * (a / a[-1]) ** .9
-    for z in (-.176,): p.trace(np.stack([r * np.cos(a), r * np.sin(a)], 1), z, .42, BLUE, tilt=1.05, order=lambda w: w)
+    # drawn fully wound; watch.py lets it uncoil towards the wall of the barrel. Its length never changes.
+    a = np.linspace(0, SPRING["turns"] * TAU, 1600); r = SPRING["r0"] + SPRING["pitch"] * a / TAU
+    p.trace(np.stack([r * np.cos(a), r * np.sin(a)], 1), -.176, .42, BLUE, tilt=1.05, order=lambda w: w)
     p = Part("barrel arbor", 1.7, .7, -4.2, BARREL); p.rod(.75, -.31, -.05, .34, STEEL); p.face(ring(0, .8), -.05, .3, STEEL); p.face(ring(.8, 1.6), -.176, .34, STEEL)
     p = Part("barrel cover", 2.0, 1.0, -4.6, BARREL); p.back = True
     p.face(unary_union([ring(rb - 1.5, rb - .55), ring(.85, 2.1)] + [bar(pol(1.9, 72 * k), pol(rb - 1.2, 72 * k), .8) for k in range(5)]), -.214, .38, PALE)
@@ -345,7 +347,8 @@ def build():
 
     # ---- winding: ratchet, crown wheel, click
     r_ = M_WIND * 48 / 2; p = Part("ratchet wheel", 8.4, 1.4, -6.6, BARREL); p.back = True; sq = box(-.62, -.62, .62, .62)
-    p.face(ring(0, r_ - .24).difference(sq), -.304, .38, GOLD); p.bevel(ring(0, r_ - .1), -.302, .34, BRIGHT, -1); p.teeth(48, M_WIND, -.300, BRIGHT, .60); p.edge(ring(0, r_ - .24), -.304, -.292, .3, GOLD)
+    open_ = unary_union([ring(r_ - 1.35, r_ - .24), ring(0, 1.75), *[bar(pol(1.5, 36 + 72 * k), pol(r_ - .8, 36 + 72 * k), .82) for k in range(5)]]).buffer(.3).buffer(-.3).difference(sq)      # cut open, so you can watch the mainspring
+    p.face(open_, -.304, .34, GOLD); p.bevel(ring(0, r_ - .1), -.302, .34, BRIGHT, -1); p.teeth(48, M_WIND, -.300, BRIGHT, .60); p.edge(ring(0, r_ - .24), -.304, -.292, .3, GOLD, skin=False)
     screw("ratchet screw", BARREL, -.306, 10.5, -7.6, r=1.25)
     r_ = M_WIND * 32 / 2; p = Part("crown wheel", 8.8, 1.1, -6.6, CROWNWHEEL); p.back = True
     p.face(ring(1.3, r_ - .24), -.304, .36, GOLD); p.bevel(ring(1.3, r_ - .1), -.302, .32, BRIGHT, -1); p.teeth(32, M_WIND, -.300, BRIGHT, .60); p.edge(ring(0, r_ - .24), -.304, -.292, .3, GOLD)
@@ -506,7 +509,7 @@ if __name__ == "__main__":
     V, Tr = np.concatenate(V).astype(np.float32), np.concatenate(Tr).astype(np.uint32)
     meta = [dict(name=p.name, start=p.start, length=p.length, lift=p.lift, at=[float(x) * U for x in p.at], group=p.group) for p in PARTS]
     line = float(np.radians(LINE)); al = lambda a, b: float(np.arctan2(*(b - a)[::-1]))
-    gear = dict(line=line, fourth_escape=al(F, E), third_fourth=al(T, F), centre_third=al(C, T), barrel_centre=al(BARREL, C), cannon_minute=al(C, MINUTE), minute_hour=al(MINUTE, C), minute_setting=al(MINUTE, SETTING), crown_ratchet=al(CROWNWHEEL, BARREL), stem_z=STEM_Z * THIN)
+    gear = dict(line=line, fourth_escape=al(F, E), third_fourth=al(T, F), centre_third=al(C, T), barrel_centre=al(BARREL, C), cannon_minute=al(C, MINUTE), minute_hour=al(MINUTE, C), minute_setting=al(MINUTE, SETTING), crown_ratchet=al(CROWNWHEEL, BARREL), stem_z=STEM_Z * THIN, spring=[SPRING['r0'] * U, SPRING['pitch'] * U, (SPRING['r0'] + SPRING['pitch'] * SPRING['turns']) * U, SPRING['wall'] * U])
     np.savez_compressed(HERE / "movement.npz", rows=rows[:, :16].astype(np.float32), V=V, T=Tr, meta=json.dumps(meta), gear=json.dumps(gear))
     print("parts", len(PARTS), "letters", len(rows), "triangles", len(Tr), "MB", round((HERE / "movement.npz").stat().st_size / 1e6, 2))
     from collections import Counter

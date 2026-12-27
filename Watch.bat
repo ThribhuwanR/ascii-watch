@@ -17,6 +17,10 @@ if not defined PY goto nopython
 echo ok> ".venv\ready.txt"
 
 :run
+if exist "%V%\sound.txt" goto go
+echo One more small package, for the sound...
+"%V%\Scripts\python.exe" -m pip install --disable-pip-version-check sounddevice && echo ok> "%V%\sound.txt"
+:go
 start "" "%V%\Scripts\pythonw.exe" watch.py
 exit /b
 
